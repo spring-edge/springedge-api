@@ -1,0 +1,1770 @@
+{
+  "info": {
+    "_postman_id": "06052fed-241b-546c-a0d8-1831ee5ca8d1",
+    "name": "SpringEdge WhatsApp API",
+    "description": "Send WhatsApp messages through **SpringEdge** (web.springedge.com) and get delivery updates and customers' replies on your webhook.\n\nThe API follows Meta's WhatsApp Cloud API: requests, replies, errors and webhooks are in Meta's format. Code written for Meta works by changing the address and the key.\n\n## Start\n1. Import this collection and the **SpringEdge WhatsApp** environment, select the environment.\n2. Fill in the environment: **apiKey** (panel > API Keys, WhatsApp allowed), **phoneNumberId** and **wabaId** (panel > WhatsApp > Connections, or \"Your IDs\" in the API documentation), **to** (a test phone with country code, e.g. 919876543210), **templateName** and **languageCode** of an approved template (and documentTemplateName, buttonsTemplateName, namedTemplateName, otpTemplateName for the other template examples).\n3. Run **1. Check your setup**. Then try **2. Send a template**.\n\nThe API key is sent in the `apikey` header (set once on the collection). `X-API-Key` and `Authorization: Bearer` work too. Keep the key on your server: never in a website's or app's own code.\n\n## Rules\n- Base URL `https://web.springedge.com/api/whatsapp/v1`, JSON in UTF-8, file uploads as form data.\n- 300 calls a minute for each key (HTTP 429 with Retry-After beyond that).\n- Numbers with the country code: 919876543210. Numbers outside India start with +, e.g. +6591234567: ten digits without it are read as an Indian mobile number.\n- Templates can be sent any time; everything else only within 24 hours of the customer's last message.\n- \"accepted\" means WhatsApp took the message, not that it was delivered. Every send saves its message id to {{messageId}} for **Message status**.\n- **Idempotency-Key**: the send requests use a new random key each time. In your own code use a key per message (e.g. order number + event): sending again with the same key returns the first message's ID; nothing is sent or charged again. HTTP 409 means the first has no result yet.\n- Messages you send by API also show in your inbox and API Message Logs; every call is in API Logs.\n\n## Errors\nErrors are in Meta's format; `error_data.details` says what was wrong in plain words.\n\n| Code | HTTP | Meaning | What to do |\n|---|---|---|---|\n| 190 | 401 | API key wrong, deleted, limited to SMS, or not allowed from this IP | Check the key, its channels and allowed IPs on the API Keys page |\n| 10 | 403 | WhatsApp isn't enabled on the account | Contact support |\n| 4 | 429 | Too many calls in a minute (300 per key) | Wait the seconds in Retry-After |\n| 100 | 400/404 | Something in the request is missing or wrong | error_data.details names the field |\n| 131008 | 400 | A value the template needs is missing or empty | Give every header, body and button value |\n| 132000 | 400 | More or fewer values than the template has variables | Match the template |\n| 132001 | 400 | No approved template with that name and language | Check name, language code and status |\n| 132012 | 400 | A value of the wrong kind, e.g. no image for an image header | Match the header type |\n| 131047 | 400 | More than 24 hours since the customer last wrote | Send a template |\n| 131050 | 400 | The customer opted out of marketing messages | Don't send them marketing templates |\n| 131042 | 400 | Not enough balance | Add funds to your wallet |\n| 133010 | 400 | The WhatsApp number isn't connected any more | Reconnect it under WhatsApp > Connections |\n| 131026 | 400/webhook | Can't be delivered, e.g. not on WhatsApp | Check the number; don't keep retrying |\n| 131049 | webhook | WhatsApp held back a marketing message | Try again after a day or more |\n| 131053 | 400/webhook | WhatsApp couldn't fetch or use the file | Public link, right type and size |\n| 131000 | 409/503/504 | No answer from WhatsApp, or an earlier request with the same Idempotency-Key has no result yet | It may have been sent: check the status before sending again |\n\nMade from the SpringEdge WhatsApp API documentation (December 2026).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      {
+        "key": "key",
+        "value": "apikey",
+        "type": "string"
+      },
+      {
+        "key": "value",
+        "value": "{{apiKey}}",
+        "type": "string"
+      },
+      {
+        "key": "in",
+        "value": "header",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://web.springedge.com/api/whatsapp/v1"
+    },
+    {
+      "key": "messageId",
+      "value": ""
+    },
+    {
+      "key": "mediaId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Check your setup (free, sends nothing)",
+      "id": "485ca45e-438c-51fd-9f70-cae03273e4e4",
+      "description": "Run these first. A 200 with your number means the API key and both IDs are right.\n\nError 190 = wrong key, WhatsApp not allowed on the key, or your IP is not allowed (panel > API Keys). Error 10 = WhatsApp is not enabled on the account.",
+      "item": [
+        {
+          "name": "List numbers",
+          "id": "9504c5cf-7564-5fa7-8831-84f4b59721e4",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/{{wabaId}}/phone_numbers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{wabaId}}",
+                "phone_numbers"
+              ]
+            },
+            "description": "Your WhatsApp numbers with their PHONE_NUMBER_ID, display name and quality rating."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "const d = pm.response.json().data || [];",
+                  "pm.test(\"Your phoneNumberId is in this account\", function () { pm.expect(d.map(n => String(n.id))).to.include(pm.collectionVariables.get(\"phoneNumberId\") || pm.environment.get(\"phoneNumberId\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List approved templates",
+          "id": "061da847-9c05-58cf-9ec5-985e5d8028bb",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/{{wabaId}}/message_templates?status=APPROVED",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{wabaId}}",
+                "message_templates"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "APPROVED"
+                },
+                {
+                  "key": "name",
+                  "value": "{{templateName}}",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "All templates at once, without pages. Filters: name (exact), status = APPROVED, PENDING, REJECTED or PAUSED."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Template by name",
+          "id": "049f86ab-ebc2-5ae2-88fd-d193254ca60e",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/{{wabaId}}/message_templates?name={{templateName}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{wabaId}}",
+                "message_templates"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{templateName}}"
+                }
+              ]
+            },
+            "description": "One template, to see its variables, header and buttons before sending."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Send a template (any time)",
+      "id": "30e38965-2f7f-5358-9f6a-b458d47d1ba4",
+      "description": "Templates can be sent any time, also to people who never wrote to you. The template must be APPROVED (create it in the SpringEdge panel). Give a value for every variable, in order; values can't be empty.\n\nCharged at the template's category price. Refused requests are not charged; messages WhatsApp can't deliver are refunded.\n\nbiz_opaque_callback_data: your own reference (up to 512 characters); it comes back in delivery updates and status.",
+      "item": [
+        {
+          "name": "Template with text variables",
+          "id": "036c984e-efbf-5eef-a756-395f3c82460c",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"{{templateName}}\",\n    \"language\": {\n      \"code\": \"{{languageCode}}\"\n    },\n    \"components\": [\n      {\n        \"type\": \"body\",\n        \"parameters\": [\n          {\n            \"type\": \"text\",\n            \"text\": \"Asha\"\n          },\n          {\n            \"type\": \"text\",\n            \"text\": \"#1042\"\n          }\n        ]\n      }\n    ]\n  },\n  \"biz_opaque_callback_data\": \"order-1042\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Body variables {{1}}, {{2}}... in order. Set templateName / languageCode in the environment."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Accepted",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"messaging_product\": \"whatsapp\",\n  \"contacts\": [\n    {\n      \"input\": \"919876543210\",\n      \"wa_id\": \"919876543210\"\n    }\n  ],\n  \"messages\": [\n    {\n      \"id\": \"wamid.HBgM...\",\n      \"message_status\": \"accepted\"\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Template not approved / wrong name or language (132001)",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": {\n    \"message\": \"(#132001) Template name does not exist in the translation\",\n    \"type\": \"OAuthException\",\n    \"code\": 132001,\n    \"error_data\": {\n      \"messaging_product\": \"whatsapp\",\n      \"details\": \"No approved template with that name and language.\"\n    }\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Wrong number of values (132000)",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": {\n    \"message\": \"(#132000) Number of parameters does not match the expected number of params\",\n    \"type\": \"OAuthException\",\n    \"code\": 132000,\n    \"error_data\": {\n      \"messaging_product\": \"whatsapp\",\n      \"details\": \"The template has 2 variables, 1 value was given.\"\n    }\n  }\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Template with a PDF header",
+          "id": "55e809a3-8a26-5d5e-aac1-7d48002b166c",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"{{documentTemplateName}}\",\n    \"language\": {\n      \"code\": \"{{languageCode}}\"\n    },\n    \"components\": [\n      {\n        \"type\": \"header\",\n        \"parameters\": [\n          {\n            \"type\": \"document\",\n            \"document\": {\n              \"link\": \"https://example.com/invoice-1042.pdf\",\n              \"filename\": \"Invoice 1042.pdf\"\n            }\n          }\n        ]\n      },\n      {\n        \"type\": \"body\",\n        \"parameters\": [\n          {\n            \"type\": \"text\",\n            \"text\": \"Asha\"\n          }\n        ]\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "For a template with a Document header (set documentTemplateName). Use a public https link, or replace link with \"id\": \"{{mediaId}}\" from Upload a file. Image and video headers work the same way (type image / video)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Template with an image header and buttons",
+          "id": "55da86d6-8b00-579e-ac56-b882f6fd4bb8",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"{{buttonsTemplateName}}\",\n    \"language\": {\n      \"code\": \"{{languageCode}}\"\n    },\n    \"components\": [\n      {\n        \"type\": \"header\",\n        \"parameters\": [\n          {\n            \"type\": \"image\",\n            \"image\": {\n              \"link\": \"https://example.com/offer.jpg\"\n            }\n          }\n        ]\n      },\n      {\n        \"type\": \"body\",\n        \"parameters\": [\n          {\n            \"type\": \"text\",\n            \"text\": \"Asha\"\n          }\n        ]\n      },\n      {\n        \"type\": \"button\",\n        \"sub_type\": \"url\",\n        \"index\": \"0\",\n        \"parameters\": [\n          {\n            \"type\": \"text\",\n            \"text\": \"offers/festive\"\n          }\n        ]\n      },\n      {\n        \"type\": \"button\",\n        \"sub_type\": \"copy_code\",\n        \"index\": \"1\",\n        \"parameters\": [\n          {\n            \"type\": \"coupon_code\",\n            \"coupon_code\": \"SAVE20\"\n          }\n        ]\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Set buttonsTemplateName. index is the button's place in the template, from 0. A website button's text replaces the variable at the end of its address. Buttons without a variable need nothing."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Template with named variables",
+          "id": "ae5b0a16-7a33-568f-bfd1-d8a482124e52",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"{{namedTemplateName}}\",\n    \"language\": {\n      \"code\": \"{{languageCode}}\"\n    },\n    \"components\": [\n      {\n        \"type\": \"body\",\n        \"parameters\": [\n          {\n            \"type\": \"text\",\n            \"parameter_name\": \"first_name\",\n            \"text\": \"Asha\"\n          },\n          {\n            \"type\": \"text\",\n            \"parameter_name\": \"date\",\n            \"text\": \"31 December\"\n          }\n        ]\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Set namedTemplateName. For templates that use names like {{first_name}} instead of numbers."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "One-time password (authentication template)",
+          "id": "c29db2d2-9fd6-5341-8f73-b4d8e49374cd",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"{{otpTemplateName}}\",\n    \"language\": {\n      \"code\": \"{{languageCode}}\"\n    },\n    \"components\": [\n      {\n        \"type\": \"body\",\n        \"parameters\": [\n          {\n            \"type\": \"text\",\n            \"text\": \"482913\"\n          }\n        ]\n      },\n      {\n        \"type\": \"button\",\n        \"sub_type\": \"url\",\n        \"index\": \"0\",\n        \"parameters\": [\n          {\n            \"type\": \"text\",\n            \"text\": \"482913\"\n          }\n        ]\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Give the code twice: in the body and in the copy-code button. Codes never show in your inbox or API logs."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Send messages (24-hour window)",
+      "id": "00bc473e-a278-56ed-afc6-08fba7ab84af",
+      "description": "Text, files, buttons and everything else that isn't a template can only be sent within 24 hours of the customer's last message. To try these, first send a WhatsApp message from the test phone ({{to}}) to your business number.",
+      "item": [
+        {
+          "name": "Text",
+          "id": "5c89f27c-f91d-5417-9247-6e79f893c808",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": \"Your order has shipped: https://example.com/track/1042\",\n    \"preview_url\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Up to 4,096 characters. preview_url shows a preview of the first link.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Sent",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"messaging_product\": \"whatsapp\",\n  \"contacts\": [\n    {\n      \"input\": \"919876543210\",\n      \"wa_id\": \"919876543210\"\n    }\n  ],\n  \"messages\": [\n    {\n      \"id\": \"wamid.HBgM...\"\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "24-hour window closed (131047)",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": {\n    \"message\": \"(#131047) Re-engagement message\",\n    \"type\": \"OAuthException\",\n    \"code\": 131047,\n    \"error_data\": {\n      \"messaging_product\": \"whatsapp\",\n      \"details\": \"The 24-hour window is closed: WhatsApp only allows a template until the customer writes again.\"\n    }\n  }\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Image",
+          "id": "96e23f3b-0b17-545e-9664-6a3146aaf374",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"image\",\n  \"image\": {\n    \"link\": \"https://example.com/product.jpg\",\n    \"caption\": \"Back in stock\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "JPG or PNG, up to 5 MB. Public https link or \"id\" from Upload a file.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Document",
+          "id": "1aa5e54d-7765-5037-8122-437cbcccb432",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"document\",\n  \"document\": {\n    \"link\": \"https://example.com/invoice-1042.pdf\",\n    \"filename\": \"Invoice 1042.pdf\",\n    \"caption\": \"Your invoice\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "PDF, Word, Excel, PowerPoint or TXT, up to 100 MB by link.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Video",
+          "id": "a30cee51-5ca5-5e4b-8ab5-bf110480fce1",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"video\",\n  \"video\": {\n    \"link\": \"https://example.com/how-to.mp4\",\n    \"caption\": \"How to set it up\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "MP4 or 3GP, up to 16 MB.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audio",
+          "id": "18800675-3484-502b-a10e-bc538531647c",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"audio\",\n  \"audio\": {\n    \"link\": \"https://example.com/message.mp3\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "MP3, M4A, AAC, AMR or OGG (Opus), up to 16 MB. No caption.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sticker",
+          "id": "b288f793-ac23-5181-8d19-5e7aa19aa679",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"sticker\",\n  \"sticker\": {\n    \"link\": \"https://example.com/thanks.webp\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "WebP, 512 x 512, up to 100 KB (animated 500 KB). By link only.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reply buttons",
+          "id": "b3e76577-5cbf-5cdb-86f3-6666a4bb7003",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"button\",\n    \"body\": {\n      \"text\": \"Is tomorrow good for delivery?\"\n    },\n    \"action\": {\n      \"buttons\": [\n        {\n          \"type\": \"reply\",\n          \"reply\": {\n            \"id\": \"delivery-yes\",\n            \"title\": \"Yes\"\n          }\n        },\n        {\n          \"type\": \"reply\",\n          \"reply\": {\n            \"id\": \"delivery-change\",\n            \"title\": \"Change the date\"\n          }\n        }\n      ]\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Up to 3 buttons, titles up to 20 characters. The customer's choice comes to your webhook with the id you gave it.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List",
+          "id": "f6ba993e-6413-5f0c-a230-ebde142c266a",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"list\",\n    \"body\": {\n      \"text\": \"What do you need help with?\"\n    },\n    \"action\": {\n      \"button\": \"Choose\",\n      \"sections\": [\n        {\n          \"title\": \"Orders\",\n          \"rows\": [\n            {\n              \"id\": \"track\",\n              \"title\": \"Track my order\"\n            },\n            {\n              \"id\": \"return\",\n              \"title\": \"Return an item\",\n              \"description\": \"Within 7 days\"\n            }\n          ]\n        }\n      ]\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Up to 10 choices in all, titles up to 24 characters.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Link button",
+          "id": "bb0dc326-5895-59af-8ec9-dc188e052109",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"cta_url\",\n    \"body\": {\n      \"text\": \"Your bill is ready.\"\n    },\n    \"action\": {\n      \"name\": \"cta_url\",\n      \"parameters\": {\n        \"display_text\": \"Pay now\",\n        \"url\": \"https://example.com/pay/1042\"\n      }\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "One button that opens a link.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Location",
+          "id": "7564419c-21b4-50fe-acdf-743d68ca984d",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"location\",\n  \"location\": {\n    \"latitude\": 12.9716,\n    \"longitude\": 77.5946,\n    \"name\": \"Our store\",\n    \"address\": \"MG Road, Bengaluru\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "A map pin.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Contacts",
+          "id": "8095d753-a43e-5234-905f-d59ef19ea2b1",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"contacts\",\n  \"contacts\": [\n    {\n      \"name\": {\n        \"formatted_name\": \"Ravi Kumar\",\n        \"first_name\": \"Ravi\"\n      },\n      \"phones\": [\n        {\n          \"phone\": \"+919800000000\",\n          \"type\": \"WORK\",\n          \"wa_id\": \"919800000000\"\n        }\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "A contact card.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reply to a customer's message",
+          "id": "2c3a6ce3-9325-5302-98b1-571893be4021",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"context\": {\n    \"message_id\": \"{{incomingMessageId}}\"\n  },\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": \"Yes, it's in stock.\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Quotes the customer's message. Use the id your webhook got (set incomingMessageId).\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "React to a message",
+          "id": "22d7bdcb-b0de-57ca-a4c8-a91e5f255410",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"reaction\",\n  \"reaction\": {\n    \"message_id\": \"{{incomingMessageId}}\",\n    \"emoji\": \"👍\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "An empty emoji (\"\") removes the reaction.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Files",
+      "id": "9838307e-6cf2-52ca-ab51-13cbd72054d8",
+      "item": [
+        {
+          "name": "Upload a file",
+          "id": "0d38657c-c5a1-56c1-be6a-c6a4cd69c755",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "messaging_product",
+                  "value": "whatsapp",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Choose a file: JPG, PNG, PDF, Word, Excel, PowerPoint, TXT, MP4, 3GP, MP3, M4A, AAC, AMR or OGG; up to 10 MB."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/media",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "media"
+              ]
+            },
+            "description": "For files without a public link. Upload once, then use the id in as many messages as you like, for 30 days (\"id\": \"{{mediaId}}\" instead of \"link\"). Stickers can't be uploaded: send them by link.\n\nNote: the id is only for sending. File details and Download work for files customers send you."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.id) { pm.collectionVariables.set(\"mediaId\", j.id); console.log(\"Saved mediaId\", j.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send an uploaded file",
+          "id": "33989d43-cfab-524e-8a08-4162bea02ba2",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$randomUUID}}",
+                "description": "Different for each message (e.g. your order number + event). Resending with the same key returns the first message's ID and sends nothing again."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{to}}\",\n  \"type\": \"document\",\n  \"document\": {\n    \"id\": \"{{mediaId}}\",\n    \"filename\": \"Invoice 1042.pdf\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Uses the mediaId saved by Upload a file.\n\nOnly within 24 hours of the customer's last message (WhatsApp's rule). Outside it: error 131047, send a template instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Accepted (HTTP 200)\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "if (j.messages && j.messages[0] && j.messages[0].id) {",
+                  "  pm.collectionVariables.set(\"messageId\", j.messages[0].id);",
+                  "  console.log(\"Saved messageId\", j.messages[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "File details (customer's file)",
+          "id": "3d4d5570-fe7f-50fe-89ce-5fc94d2f2f72",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/{{incomingMediaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{incomingMediaId}}"
+              ]
+            },
+            "description": "Type and size of a file a customer sent (its id comes in your webhook). HTTP 404: no such file on your account. HTTP 503: WhatsApp hasn't handed it over yet, try again in a minute."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download a customer's file",
+          "id": "d66afd49-adee-565a-978c-5e13c3e9ac62",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "*/*"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/media/{{incomingMediaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "media",
+                "{{incomingMediaId}}"
+              ]
+            },
+            "description": "Photos, videos, voice notes and documents customers send. Kept 90 days. In Postman use Send and Download."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Status and read receipts",
+      "id": "2185b51a-9d6d-51a8-8ba4-a28370c7efdc",
+      "item": [
+        {
+          "name": "Message status",
+          "id": "fffbed87-cc1d-5773-b989-fb2ea72ef60e",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/messages/{{messageId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "messages",
+                "{{messageId}}"
+              ]
+            },
+            "description": "Latest status of a message you sent: sent, delivered, read or failed (a failed message also has errors). messageId is saved automatically by every send request. Use webhooks for live updates."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Has a status\", function () { pm.expect(pm.response.json().status).to.be.oneOf([\"sent\",\"delivered\",\"read\",\"failed\",\"accepted\"]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark as read",
+          "id": "6b47788c-9fad-56a0-b95e-d8d2d82491a5",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"status\": \"read\",\n  \"message_id\": \"{{incomingMessageId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{phoneNumberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{phoneNumberId}}",
+                "messages"
+              ]
+            },
+            "description": "Blue ticks on the customer's message and those before it; clears the chat's unread count in your inbox."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Test your webhook (sends to YOUR server)",
+      "id": "14e91136-90ef-5ebc-be02-b2b833870232",
+      "description": "These send example events, signed like SpringEdge signs them, to {{webhookUrl}} (your server), so you can test your code before going live. They do not call SpringEdge.\n\nHow SpringEdge webhooks work: set the https address (port 443, no redirects) and get the signing secret under Webhook settings in the panel. Check X-Hub-Signature-256 = sha256= + HMAC-SHA256 of the raw body with the secret. Answer 2xx within 10 seconds; retries after about 1, 5 and 15 minutes. The same event can arrive twice and 'read' can come before 'delivered'. No hub.challenge step (use the panel's test button). No delivery updates for campaigns, inbox replies or automatic replies.",
+      "item": [
+        {
+          "name": "Delivery update: delivered",
+          "id": "c2782739-3cad-5c7f-b878-ac3f5a5daadd",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": [\n    {\n      \"id\": \"{{wabaId}}\",\n      \"changes\": [\n        {\n          \"value\": {\n            \"statuses\": [\n              {\n                \"id\": \"wamid.HBgM...\",\n                \"status\": \"delivered\",\n                \"timestamp\": \"1765005302\",\n                \"recipient_id\": \"919876543210\",\n                \"pricing\": {\n                  \"billable\": true,\n                  \"pricing_model\": \"PMP\",\n                  \"category\": \"utility\",\n                  \"type\": \"regular\"\n                },\n                \"biz_opaque_callback_data\": \"order-1042\"\n              }\n            ],\n            \"messaging_product\": \"whatsapp\",\n            \"metadata\": {\n              \"display_phone_number\": \"919800000000\",\n              \"phone_number_id\": \"{{phoneNumberId}}\"\n            }\n          },\n          \"field\": \"messages\"\n        }\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{webhookUrl}}",
+              "host": [
+                "{{webhookUrl}}"
+              ]
+            },
+            "description": "Statuses: sent, delivered, read, failed (with errors; the charge is refunded)."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body like SpringEdge does: X-Hub-Signature-256 = sha256=HMAC-SHA256(raw body, signing secret).",
+                  "const secret = pm.environment.get(\"signingSecret\") || pm.collectionVariables.get(\"signingSecret\");",
+                  "// Fill in {{variables}} first, so the signature matches the body that is actually sent.",
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update(body);",
+                  "const sig = CryptoJS.HmacSHA256(body, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: \"X-Hub-Signature-256\", value: \"sha256=\" + sig });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Your server answered 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Within 10 seconds\", function () { pm.expect(pm.response.responseTime).to.be.below(10000); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delivery update: failed",
+          "id": "a87f4df1-1b98-5090-a091-13ce1d5188a7",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": [\n    {\n      \"id\": \"{{wabaId}}\",\n      \"changes\": [\n        {\n          \"value\": {\n            \"statuses\": [\n              {\n                \"id\": \"wamid.HBgM...\",\n                \"status\": \"failed\",\n                \"timestamp\": \"1765005303\",\n                \"recipient_id\": \"919876543210\",\n                \"errors\": [\n                  {\n                    \"code\": 131026,\n                    \"title\": \"Message undeliverable\",\n                    \"message\": \"Message undeliverable\",\n                    \"error_data\": {\n                      \"details\": \"Message Undeliverable.\"\n                    }\n                  }\n                ],\n                \"biz_opaque_callback_data\": \"order-1042\"\n              }\n            ],\n            \"messaging_product\": \"whatsapp\",\n            \"metadata\": {\n              \"display_phone_number\": \"919800000000\",\n              \"phone_number_id\": \"{{phoneNumberId}}\"\n            }\n          },\n          \"field\": \"messages\"\n        }\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{webhookUrl}}",
+              "host": [
+                "{{webhookUrl}}"
+              ]
+            },
+            "description": "A message that could not be delivered."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body like SpringEdge does: X-Hub-Signature-256 = sha256=HMAC-SHA256(raw body, signing secret).",
+                  "const secret = pm.environment.get(\"signingSecret\") || pm.collectionVariables.get(\"signingSecret\");",
+                  "// Fill in {{variables}} first, so the signature matches the body that is actually sent.",
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update(body);",
+                  "const sig = CryptoJS.HmacSHA256(body, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: \"X-Hub-Signature-256\", value: \"sha256=\" + sig });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Your server answered 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Within 10 seconds\", function () { pm.expect(pm.response.responseTime).to.be.below(10000); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Customer message: text",
+          "id": "fbd27c8c-f153-5bde-a3f9-97c6588baca5",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": [\n    {\n      \"id\": \"{{wabaId}}\",\n      \"changes\": [\n        {\n          \"value\": {\n            \"contacts\": [\n              {\n                \"profile\": {\n                  \"name\": \"Asha\"\n                },\n                \"wa_id\": \"919876543210\"\n              }\n            ],\n            \"messages\": [\n              {\n                \"from\": \"919876543210\",\n                \"id\": \"wamid.HBgN...\",\n                \"timestamp\": \"1765005400\",\n                \"type\": \"text\",\n                \"text\": {\n                  \"body\": \"Where is my order?\"\n                }\n              }\n            ],\n            \"messaging_product\": \"whatsapp\",\n            \"metadata\": {\n              \"display_phone_number\": \"919800000000\",\n              \"phone_number_id\": \"{{phoneNumberId}}\"\n            }\n          },\n          \"field\": \"messages\"\n        }\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{webhookUrl}}",
+              "host": [
+                "{{webhookUrl}}"
+              ]
+            },
+            "description": "A customer writes to you."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body like SpringEdge does: X-Hub-Signature-256 = sha256=HMAC-SHA256(raw body, signing secret).",
+                  "const secret = pm.environment.get(\"signingSecret\") || pm.collectionVariables.get(\"signingSecret\");",
+                  "// Fill in {{variables}} first, so the signature matches the body that is actually sent.",
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update(body);",
+                  "const sig = CryptoJS.HmacSHA256(body, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: \"X-Hub-Signature-256\", value: \"sha256=\" + sig });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Your server answered 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Within 10 seconds\", function () { pm.expect(pm.response.responseTime).to.be.below(10000); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Customer message: button reply",
+          "id": "d87407d6-9d22-5995-a9d7-ef615be04ec1",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": [\n    {\n      \"id\": \"{{wabaId}}\",\n      \"changes\": [\n        {\n          \"value\": {\n            \"contacts\": [\n              {\n                \"profile\": {\n                  \"name\": \"Asha\"\n                },\n                \"wa_id\": \"919876543210\"\n              }\n            ],\n            \"messages\": [\n              {\n                \"from\": \"919876543210\",\n                \"id\": \"wamid.HBgN...\",\n                \"timestamp\": \"1765005400\",\n                \"context\": {\n                  \"from\": \"919800000000\",\n                  \"id\": \"wamid.HBgM...\"\n                },\n                \"type\": \"interactive\",\n                \"interactive\": {\n                  \"type\": \"button_reply\",\n                  \"button_reply\": {\n                    \"id\": \"delivery-yes\",\n                    \"title\": \"Yes\"\n                  }\n                }\n              }\n            ],\n            \"messaging_product\": \"whatsapp\",\n            \"metadata\": {\n              \"display_phone_number\": \"919800000000\",\n              \"phone_number_id\": \"{{phoneNumberId}}\"\n            }\n          },\n          \"field\": \"messages\"\n        }\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{webhookUrl}}",
+              "host": [
+                "{{webhookUrl}}"
+              ]
+            },
+            "description": "The customer tapped a reply button (list choices come as list_reply; template quick replies as type button)."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body like SpringEdge does: X-Hub-Signature-256 = sha256=HMAC-SHA256(raw body, signing secret).",
+                  "const secret = pm.environment.get(\"signingSecret\") || pm.collectionVariables.get(\"signingSecret\");",
+                  "// Fill in {{variables}} first, so the signature matches the body that is actually sent.",
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update(body);",
+                  "const sig = CryptoJS.HmacSHA256(body, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: \"X-Hub-Signature-256\", value: \"sha256=\" + sig });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Your server answered 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Within 10 seconds\", function () { pm.expect(pm.response.responseTime).to.be.below(10000); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Customer message: photo",
+          "id": "77fd8c5b-0615-5aed-93a7-6916cdc05072",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": [\n    {\n      \"id\": \"{{wabaId}}\",\n      \"changes\": [\n        {\n          \"value\": {\n            \"contacts\": [\n              {\n                \"profile\": {\n                  \"name\": \"Asha\"\n                },\n                \"wa_id\": \"919876543210\"\n              }\n            ],\n            \"messages\": [\n              {\n                \"from\": \"919876543210\",\n                \"id\": \"wamid.HBgN...\",\n                \"timestamp\": \"1765005400\",\n                \"type\": \"image\",\n                \"image\": {\n                  \"caption\": \"It arrived damaged\",\n                  \"mime_type\": \"image/jpeg\",\n                  \"sha256\": \"SfInY0gG...\",\n                  \"id\": \"1234567890\"\n                }\n              }\n            ],\n            \"messaging_product\": \"whatsapp\",\n            \"metadata\": {\n              \"display_phone_number\": \"919800000000\",\n              \"phone_number_id\": \"{{phoneNumberId}}\"\n            }\n          },\n          \"field\": \"messages\"\n        }\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{webhookUrl}}",
+              "host": [
+                "{{webhookUrl}}"
+              ]
+            },
+            "description": "Download it with 4. Files > Download a customer's file (set incomingMediaId to the image id)."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body like SpringEdge does: X-Hub-Signature-256 = sha256=HMAC-SHA256(raw body, signing secret).",
+                  "const secret = pm.environment.get(\"signingSecret\") || pm.collectionVariables.get(\"signingSecret\");",
+                  "// Fill in {{variables}} first, so the signature matches the body that is actually sent.",
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update(body);",
+                  "const sig = CryptoJS.HmacSHA256(body, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: \"X-Hub-Signature-256\", value: \"sha256=\" + sig });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Your server answered 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Within 10 seconds\", function () { pm.expect(pm.response.responseTime).to.be.below(10000); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

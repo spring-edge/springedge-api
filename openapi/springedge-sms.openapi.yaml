@@ -1,0 +1,702 @@
+openapi: 3.1.0
+info:
+  title: SpringEdge SMS API
+  version: "2026-12"
+  description: |
+    Send transactional and promotional SMS across India with SpringEdge, check DLT sender IDs and templates, and look up delivery reports.
+
+    ## Rules
+    - **Base URL:** `https://web.springedge.com/api`
+    - **Requests:** Every call is an HTTP `POST` with `application/x-www-form-urlencoded` body.
+    - **Auth and format:** Pass `apikey` and `format=json` in the form body of every call (without `format=json`, replies default to XML). Never send `apikey` as a header or expose it in client-side code.
+    - **Phone numbers:** Format Indian mobile numbers as `91XXXXXXXXXX` (`91` plus 10 digits starting with `6`-`9`). Join multiple recipients with commas. Repeated number + message pairs in one request are sent once.
+    - **DLT compliance:** Your `message` must match an approved DLT template of `sender` word for word. Each `{#var#}` placeholder holds 1 to 30 characters with no line breaks.
+    - **Unicode:** Set `unicode=1` whenever the text contains Hindi or other characters outside GSM 03.38. Maximum length is 2,800 characters (GSM) or 1,400 characters (Unicode).
+    - **Promotional hours:** Promotional SMS are accepted only between 09:00 and 21:00 India Standard Time (IST).
+    - **Rate limits:** 300 sends/min (`web/send`), 120 status/credit calls/min (`status/message`, `status/group`, `status/credit`), and 60 header/template calls/min (`web/get_headers`, `web/get_templates`) per key. Exceeding a limit returns HTTP `429` with a `Retry-After` header.
+    - **Errors:** API errors usually return HTTP `200` with `{"error": "..."}`. Always check for `error` in the JSON body.
+
+    ## Error texts
+    | Error text | Meaning | What to do |
+    |---|---|---|
+    | `Invalid API Key` | Key is missing, wrong, or disabled | Check your key in the SpringEdge panel under API Keys |
+    | `Invalid Credentials or Inactive Account` | Key is wrong/inactive, or balance is 0 on `status/credit` | Verify your key and recharge if credits are zero |
+    | `Invalid Input Data` | Missing required field, invalid `format`, or Unicode text sent without `unicode=1` | Provide all required fields and add `unicode=1` for non-GSM text |
+    | `Invalid Sender ID` | Sender ID is unknown or not approved on your account | Call `POST /web/get_headers` and use an approved sender |
+    | `Invalid Template Match` | Text does not match an approved DLT template for `sender`, or a `{#var#}` is empty or over 30 chars | Call `POST /web/get_templates` and match the template exactly |
+    | `Invalid Mobile Numbers` | Number is not an Indian mobile number (`91[6-9]XXXXXXXXX`) | Use `91XXXXXXXXXX`, comma-separated |
+    | `Insufficent Funds` / `Insufficient Funds` / `Insufficient Credits` | Not enough SMS credits for all message parts and recipients | Add credits to your account |
+    | `Promo Time Exceeded` | Promotional SMS sent outside 09:00-21:00 IST (HTTP `403` or `200`) | Send promotional SMS only between 9 AM and 9 PM IST |
+    | `Invalid Label` | `label` contains characters outside `A-Z`, `a-z`, `0-9`, `_`, `-` | Use 1-100 characters matching `^[A-Za-z0-9_-]+$` |
+    | `Invalid callback URL` | `callbackurl` is not a valid `http://` or `https://` URL | Pass a full `http://` or `https://` URL together with `label` |
+    | `Invalid Message ID` | No message found for `messageid` | Pass an ID from `MessageIDs` returned by `POST /web/send` |
+    | `Invalid Group ID` | No batch found for `messagegid` | Pass the `groupID` returned by `POST /web/send` |
+
+    ## Delivery statuses
+    | Status | Meaning |
+    |---|---|
+    | `DELIVRD` | Delivered to the recipient's phone |
+    | `AWAITED-DLR` | Accepted by SpringEdge; waiting for the carrier's delivery report |
+    | `EXPIRED-DLR` | Carrier delivery report did not arrive before expiry |
+    | `UNDELIV` | Not delivered (phone switched off or unreachable) |
+    | `FAILED` | Delivery failed permanently |
+    | `EXPIRED` | Message expired before delivery |
+    | `REJECTD` | Rejected by the carrier or DLT filter |
+    | `DNDNUMB` | Blocked by Do Not Disturb (DND) on promotional routes |
+    | `INVLD-NUM` | Invalid or inactive mobile number |
+
+    ## Delivery callbacks
+    Pass both `callbackurl` and `label` in `POST /web/send` to receive live delivery updates. SpringEdge sends an HTTP `GET` request to your `callbackurl` with `status`, `label`, `recipient`, and `messageid`. Your server must respond with HTTP `200`.
+  contact:
+    name: Spring Edge
+    email: contact@springedge.com
+    url: https://www.springedge.com
+# The SMS API takes the API key as the `apikey` form field in each request body (see each operation),
+# which OpenAPI security schemes cannot describe, so no HTTP-level security scheme applies.
+security: []
+servers:
+  - url: https://web.springedge.com/api
+    description: Production SpringEdge SMS API
+tags:
+  - name: Send
+    description: Send transactional, OTP, Unicode, and promotional SMS messages.
+  - name: Status
+    description: Check delivery reports for a single message or a send batch.
+  - name: Account
+    description: Check credits, sender IDs, and approved DLT templates (free, sends nothing).
+paths:
+  /web/send:
+    post:
+      operationId: sendSms
+      tags:
+        - Send
+      summary: Send an SMS
+      description: >-
+        Send an SMS to one or more Indian mobile numbers. The message must match an
+        approved DLT template for `sender`. Promotional senders are only accepted
+        between 09:00 and 21:00 IST. Rate limit: 300 calls/min per API key.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/SendSmsRequest"
+            examples:
+              singleSms:
+                summary: Single English/GSM SMS
+                value:
+                  apikey: your-api-key
+                  format: json
+                  sender: SEDEMO
+                  to: "919876543210"
+                  message: Your OTP is 482913. Do not share it.
+              multipleNumbers:
+                summary: Send to multiple numbers
+                value:
+                  apikey: your-api-key
+                  format: json
+                  sender: SEDEMO
+                  to: "919876543210,919876543211"
+                  message: A note has just been added to your order No. 1042 confirmed
+              unicodeSms:
+                summary: Send Hindi/Unicode SMS
+                value:
+                  apikey: your-api-key
+                  format: json
+                  sender: SEDEMO
+                  to: "919876543210"
+                  message: "Asha, आपका ऑर्डर #1042 भेज दिया गया है - Spring Edge"
+                  unicode: "1"
+              withDeliveryReport:
+                summary: Send with a delivery report URL
+                value:
+                  apikey: your-api-key
+                  format: json
+                  sender: SEDEMO
+                  to: "919876543210"
+                  message: Your OTP is 482913. Do not share it.
+                  callbackurl: https://example.com/sms/delivery-report
+                  label: order-1042
+      responses:
+        "200":
+          description: Send accepted or API error returned as JSON.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/SendSmsReply"
+                  - $ref: "#/components/schemas/ErrorReply"
+              examples:
+                accepted:
+                  summary: Accepted (comma-separated MessageIDs)
+                  value:
+                    groupID: 61
+                    MessageIDs: 61-1,61-2
+                    status: AWAITED-DLR
+                acceptedArray:
+                  summary: Accepted (array MessageIDs)
+                  value:
+                    groupID: 62
+                    MessageIDs:
+                      - 62-1
+                      - 62-2
+                    status: AWAITED-DLR
+                templateMismatch:
+                  summary: Error - template mismatch
+                  value:
+                    error: Invalid Template Match
+                insufficientFunds:
+                  summary: Error - insufficient funds
+                  value:
+                    error: Insufficent Funds
+        "403":
+          description: Promotional SMS attempted outside 09:00-21:00 India time.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorReply"
+              examples:
+                promoHours:
+                  summary: Outside promotional hours
+                  value:
+                    error: Promo Time Exceeded
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /status/message:
+    post:
+      operationId: getMessageStatus
+      tags:
+        - Status
+      summary: Get status of one message
+      description: >-
+        Look up the current delivery status and last update time (IST) for one
+        message ID. Rate limit: 120 calls/min shared across status and credit endpoints.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/GetMessageStatusRequest"
+            examples:
+              byMessageId:
+                summary: Look up message 61-1
+                value:
+                  apikey: your-api-key
+                  format: json
+                  messageid: 61-1
+      responses:
+        "200":
+          description: Delivery status object or JSON error reply.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/MessageStatusRow"
+                  - $ref: "#/components/schemas/ErrorReply"
+              examples:
+                delivered:
+                  summary: Delivered message
+                  value:
+                    id: 61-1
+                    Recipient: "919876543210"
+                    status: DELIVRD
+                    UpdatedTime: "2026-12-17 22:24:37"
+                unknownMessage:
+                  summary: Error - unknown message ID
+                  value:
+                    error: Invalid Message ID
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /status/group:
+    post:
+      operationId: getGroupStatus
+      tags:
+        - Status
+      summary: Get status of a send group
+      description: >-
+        Look up the delivery status of every recipient in a send batch using its
+        `groupID`. Rate limit: 120 calls/min shared across status and credit endpoints.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/GetGroupStatusRequest"
+            examples:
+              byGroupId:
+                summary: Look up group 62
+                value:
+                  apikey: your-api-key
+                  format: json
+                  messagegid: "62"
+      responses:
+        "200":
+          description: Array of per-recipient status rows or JSON error reply.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/GroupStatusReply"
+                  - $ref: "#/components/schemas/ErrorReply"
+              examples:
+                groupStatuses:
+                  summary: Batch status list
+                  value:
+                    - id: 62-1
+                      Recipient: "919876543210"
+                      status: DELIVRD
+                      UpdatedTime: "2026-12-17 22:24:37"
+                    - id: 62-2
+                      Recipient: "919876543211"
+                      status: AWAITED-DLR
+                      UpdatedTime: "2026-12-17 22:24:38"
+                unknownGroup:
+                  summary: Error - unknown group ID
+                  value:
+                    error: Invalid Group ID
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /status/credit:
+    post:
+      operationId: getCreditBalance
+      tags:
+        - Account
+      summary: Get SMS credit balance
+      description: >-
+        Returns your remaining SMS credit balance. A zero balance returns
+        `Invalid Credentials or Inactive Account`. Rate limit: 120 calls/min
+        shared across status and credit endpoints.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/BaseFormRequest"
+            examples:
+              checkBalance:
+                summary: Check SMS credits
+                value:
+                  apikey: your-api-key
+                  format: json
+      responses:
+        "200":
+          description: Remaining credits or JSON error reply.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/CreditBalanceReply"
+                  - $ref: "#/components/schemas/ErrorReply"
+              examples:
+                creditsAvailable:
+                  summary: Active balance
+                  value:
+                    credits: 101
+                zeroOrInactive:
+                  summary: Error - zero balance or bad key
+                  value:
+                    error: Invalid Credentials or Inactive Account
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /web/get_headers:
+    post:
+      operationId: listSenderIds
+      tags:
+        - Account
+      summary: List approved sender IDs
+      description: >-
+        Lists all sender IDs (headers) on your account with their route type
+        and approved template count. Rate limit: 60 calls/min shared with
+        `web/get_templates`.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/BaseFormRequest"
+            examples:
+              listSenders:
+                summary: List sender IDs
+                value:
+                  apikey: your-api-key
+                  format: json
+      responses:
+        "200":
+          description: List of sender IDs or JSON error reply.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/SenderIdsReply"
+                  - $ref: "#/components/schemas/ErrorReply"
+              examples:
+                senders:
+                  summary: Approved senders
+                  value:
+                    headers:
+                      - header_name: SEDEMO
+                        type: Transactional
+                        templates: 5
+                      - header_name: "624262"
+                        type: Promotional
+                        templates: 1
+                badKey:
+                  summary: Error - invalid API key
+                  value:
+                    error: Invalid API Key
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /web/get_templates:
+    post:
+      operationId: listTemplates
+      tags:
+        - Account
+      summary: List templates for a sender ID
+      description: >-
+        Lists all approved DLT templates registered under `sender`. Replace each
+        `{#var#}` slot with 1 to 30 characters (no line breaks) when sending.
+        Rate limit: 60 calls/min shared with `web/get_headers`.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/TemplatesRequest"
+            examples:
+              forSender:
+                summary: Templates for SEDEMO
+                value:
+                  apikey: your-api-key
+                  format: json
+                  sender: SEDEMO
+      responses:
+        "200":
+          description: Templates list or JSON error reply.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/TemplatesReply"
+                  - $ref: "#/components/schemas/ErrorReply"
+              examples:
+                templates:
+                  summary: Approved templates for SEDEMO
+                  value:
+                    header_name: SEDEMO
+                    templates:
+                      - template_text: Your OTP is {#var#}. Do not share it.
+                      - template_text: A note has just been added to your order No. {#var#} {#var#}
+                      - template_text: "{#var#}, आपका ऑर्डर {#var#} भेज दिया गया है - Spring Edge"
+                unknownSender:
+                  summary: Error - unknown sender ID
+                  value:
+                    error: Invalid Sender ID
+        "429":
+          $ref: "#/components/responses/RateLimited"
+webhooks:
+  deliveryReport:
+    get:
+      operationId: onSmsDeliveryReport
+      summary: Delivery report GET callback
+      description: >-
+        Sent by SpringEdge via HTTP GET to the `callbackurl` supplied on `POST /web/send`.
+        SpringEdge only sends callbacks when `label` is also provided. Your server must
+        answer with HTTP `200`.
+      parameters:
+        - name: status
+          in: query
+          required: true
+          description: Delivery status reported for the message.
+          schema:
+            $ref: "#/components/schemas/DeliveryStatusCode"
+          example: DELIVRD
+        - name: label
+          in: query
+          required: true
+          description: Label passed on `POST /web/send`.
+          schema:
+            $ref: "#/components/schemas/Label"
+          example: order-1042
+        - name: recipient
+          in: query
+          required: true
+          description: Recipient mobile number (`91XXXXXXXXXX`).
+          schema:
+            $ref: "#/components/schemas/IndianMobileNumber"
+          example: "919876543210"
+        - name: messageid
+          in: query
+          required: true
+          description: Message ID for this recipient from `MessageIDs`.
+          schema:
+            type: string
+            minLength: 1
+          example: 61-1
+      responses:
+        "200":
+          description: Delivery report received. Your callback URL must respond with HTTP 200.
+components:
+  responses:
+    RateLimited:
+      description: Rate limit exceeded. Wait the seconds given in `Retry-After` before retrying.
+      headers:
+        Retry-After:
+          description: Number of seconds to wait before sending another request.
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorReply"
+          examples:
+            rateLimited:
+              summary: Rate limit reached
+              value:
+                error: Rate limit exceeded. Retry after 12 seconds.
+  schemas:
+    ApiKey:
+      type: string
+      minLength: 1
+      description: Your SpringEdge API key (panel > API Keys).
+    ResponseFormat:
+      type: string
+      enum:
+        - json
+      description: Response format. Must be `json` to receive JSON replies (default is XML).
+    SenderId:
+      type: string
+      minLength: 1
+      description: Approved sender ID (header name) on your SpringEdge account.
+    IndianMobileNumber:
+      type: string
+      pattern: '^91[6-9][0-9]{9}$'
+      description: Indian mobile number in `91XXXXXXXXXX` format.
+    RecipientList:
+      type: string
+      pattern: '^91[6-9][0-9]{9}(,91[6-9][0-9]{9})*$'
+      description: One or more Indian mobile numbers (`91XXXXXXXXXX`), separated by commas.
+    UnicodeFlag:
+      type: string
+      enum:
+        - "1"
+      description: Set to `"1"` when the message has characters outside GSM 03.38 (such as Hindi). Omit for plain GSM text.
+    CallbackUrl:
+      type: string
+      format: uri
+      pattern: '^https?://\S+$'
+      description: Public `http://` or `https://` URL on your server to receive GET delivery reports. Requires `label`.
+    Label:
+      type: string
+      pattern: '^[A-Za-z0-9_-]+$'
+      minLength: 1
+      maxLength: 100
+      description: Alphanumeric tag (`A-Z`, `a-z`, `0-9`, `_`, `-`) echoed back on the delivery callback. Required when `callbackurl` is set.
+    DeliveryStatusCode:
+      type: string
+      enum:
+        - DELIVRD
+        - AWAITED-DLR
+        - EXPIRED-DLR
+        - UNDELIV
+        - FAILED
+        - EXPIRED
+        - REJECTD
+        - DNDNUMB
+        - INVLD-NUM
+      description: SpringEdge SMS delivery status code.
+    BaseFormRequest:
+      type: object
+      required:
+        - apikey
+        - format
+      properties:
+        apikey:
+          $ref: "#/components/schemas/ApiKey"
+        format:
+          $ref: "#/components/schemas/ResponseFormat"
+    TemplatesRequest:
+      type: object
+      required:
+        - apikey
+        - format
+        - sender
+      properties:
+        apikey:
+          $ref: "#/components/schemas/ApiKey"
+        format:
+          $ref: "#/components/schemas/ResponseFormat"
+        sender:
+          $ref: "#/components/schemas/SenderId"
+    SendSmsRequest:
+      type: object
+      required:
+        - apikey
+        - format
+        - sender
+        - to
+        - message
+      properties:
+        apikey:
+          $ref: "#/components/schemas/ApiKey"
+        format:
+          $ref: "#/components/schemas/ResponseFormat"
+        sender:
+          $ref: "#/components/schemas/SenderId"
+        to:
+          $ref: "#/components/schemas/RecipientList"
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2800
+          description: >-
+            Message text matching an approved DLT template of `sender` (up to 2,800 GSM
+            characters, or 1,400 Unicode characters). Each `{#var#}` holds up to 30
+            characters with no line breaks.
+        unicode:
+          $ref: "#/components/schemas/UnicodeFlag"
+        callbackurl:
+          $ref: "#/components/schemas/CallbackUrl"
+        label:
+          $ref: "#/components/schemas/Label"
+    GetMessageStatusRequest:
+      type: object
+      required:
+        - apikey
+        - format
+        - messageid
+      properties:
+        apikey:
+          $ref: "#/components/schemas/ApiKey"
+        format:
+          $ref: "#/components/schemas/ResponseFormat"
+        messageid:
+          type: string
+          minLength: 1
+          description: Single message ID returned in `MessageIDs` by `POST /web/send`.
+    GetGroupStatusRequest:
+      type: object
+      required:
+        - apikey
+        - format
+        - messagegid
+      properties:
+        apikey:
+          $ref: "#/components/schemas/ApiKey"
+        format:
+          $ref: "#/components/schemas/ResponseFormat"
+        messagegid:
+          type: string
+          minLength: 1
+          description: Batch group ID returned as `groupID` by `POST /web/send`.
+    SendSmsReply:
+      type: object
+      required:
+        - groupID
+        - MessageIDs
+      properties:
+        groupID:
+          oneOf:
+            - type: integer
+            - type: string
+          description: Batch group ID assigned to this send.
+        MessageIDs:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: string
+          description: Comma-separated message IDs or an array of message ID strings, one per recipient.
+        status:
+          $ref: "#/components/schemas/DeliveryStatusCode"
+    MessageStatusRow:
+      type: object
+      required:
+        - id
+        - Recipient
+        - status
+        - UpdatedTime
+      properties:
+        id:
+          type: string
+          description: Message ID.
+        Recipient:
+          $ref: "#/components/schemas/IndianMobileNumber"
+        status:
+          $ref: "#/components/schemas/DeliveryStatusCode"
+        UpdatedTime:
+          type: string
+          description: Last update timestamp in India Standard Time (`YYYY-MM-DD HH:MM:SS`).
+    GroupStatusReply:
+      type: array
+      items:
+        $ref: "#/components/schemas/MessageStatusRow"
+      description: Delivery status rows for each recipient in the group.
+    CreditBalanceReply:
+      type: object
+      required:
+        - credits
+      properties:
+        credits:
+          type: number
+          description: Remaining SMS credits on the account.
+    SenderHeader:
+      type: object
+      required:
+        - header_name
+        - type
+        - templates
+      properties:
+        header_name:
+          type: string
+          description: Approved sender ID (header).
+        type:
+          type: string
+          enum:
+            - Transactional
+            - Promotional
+          description: Route type of this sender ID.
+        templates:
+          type: integer
+          minimum: 0
+          description: Number of approved templates under this sender ID.
+    SenderIdsReply:
+      type: object
+      required:
+        - headers
+      properties:
+        headers:
+          type: array
+          items:
+            $ref: "#/components/schemas/SenderHeader"
+    SmsTemplate:
+      type: object
+      required:
+        - template_text
+      properties:
+        template_text:
+          type: string
+          description: Approved DLT template text containing zero or more `{#var#}` placeholders.
+    TemplatesReply:
+      type: object
+      required:
+        - header_name
+        - templates
+      properties:
+        header_name:
+          type: string
+          description: Sender ID queried.
+        templates:
+          type: array
+          items:
+            $ref: "#/components/schemas/SmsTemplate"
+    ErrorReply:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          minLength: 1
+          description: Error message returned by SpringEdge.

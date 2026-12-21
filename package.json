@@ -1,0 +1,15 @@
+{
+  "name": "springedge-api",
+  "private": true,
+  "description": "Tests for the SpringEdge API reference: OpenAPI lint and the Postman collections run against a mock SpringEdge API.",
+  "license": "MIT",
+  "scripts": {
+    "build": "python3 -I postman/build_sms.py",
+    "lint": "redocly lint openapi/springedge-sms.openapi.yaml openapi/springedge-whatsapp.openapi.yaml --format=stylish",
+    "test": "bash test/run.sh"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.97.0",
+    "newman": "6.2.3"
+  }
+}

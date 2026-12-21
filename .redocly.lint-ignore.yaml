@@ -1,0 +1,13 @@
+# Known false positives, checked by hand on 21 Dec 2026:
+# - no-ambiguous-paths: this is the real path layout of the SpringEdge WhatsApp API (Meta Cloud API style); literal segments (media, messages) never collide with real IDs.
+# - no-illogical-composition-keywords: the three interactive message schemas differ in interactive.type (button, list, cta_url), a nested constraint the rule does not see.
+# This file instructs Redocly's linter to ignore the rules contained for specific parts of your API.
+# See https://redocly.com/docs/cli/ for more information.
+openapi/springedge-whatsapp.openapi.yaml:
+  no-ambiguous-paths:
+    - '#/paths/~1media~1{mediaId}'
+    - '#/paths/~1messages~1{messageId}'
+    - '#/paths/~1{wabaId}~1message_templates'
+    - '#/paths/~1{wabaId}~1phone_numbers'
+  no-illogical-composition-keywords:
+    - '#/paths/~1{phoneNumberId}~1messages/post/requestBody/content/application~1json/schema/oneOf'

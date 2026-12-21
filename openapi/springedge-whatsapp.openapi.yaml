@@ -1,0 +1,2430 @@
+openapi: 3.1.0
+info:
+  title: SpringEdge WhatsApp API
+  version: "2026-12"
+  description: |
+    Send WhatsApp messages through SpringEdge, upload and download media, check message status, list templates and numbers, and handle incoming webhooks.
+
+    This API uses Meta's WhatsApp Cloud API format for requests, replies, errors, and webhooks. Code written for Meta works by changing the base URL and API key.
+
+    ## Rules
+    - **Base URL:** `https://web.springedge.com/api/whatsapp/v1`
+    - **Authentication:** Send your API key in the `apikey` header (`X-API-Key` and `Authorization: Bearer` also work). Keys can be restricted by channel and IP in the panel. Never embed keys in client-side apps.
+    - **Rate limit:** 300 calls/min per API key. Beyond that, the API returns HTTP `429` with a `Retry-After` header.
+    - **Phone numbers:** Include the country code, e.g. `919876543210`. Numbers outside India must start with `+` (e.g. `+6591234567`); 10 digits without `+` are treated as an Indian mobile number.
+    - **24-hour rule:** Approved templates can be sent at any time. All other message types (text, media, interactive, location, contacts, reaction) can only be sent within 24 hours of the customer's last message (otherwise error `131047`).
+    - **Idempotency:** Send an `Idempotency-Key` header (1-100 printable characters, no spaces) on `POST /{phoneNumberId}/messages`. Retrying with the same key returns the first message ID without sending or charging twice. HTTP `409` means the first request has no result yet.
+    - **Tracking:** Pass `biz_opaque_callback_data` (up to 512 characters) on sends; it is returned in webhooks and `GET /messages/{messageId}`.
+    - **Billing & logs:** Templates are billed by category (`UTILITY`, `MARKETING`, `AUTHENTICATION`); session messages are billed as `service`. Refused requests are not charged, and undelivered messages are refunded. OTP codes never appear in your inbox or API logs.
+
+    ## Error codes
+    Errors follow Meta's format; `error.error_data.details` explains the problem in plain words.
+
+    | Code | HTTP | Meaning | What to do |
+    |---|---|---|---|
+    | `190` | `401` | API key wrong, deleted, limited to SMS, or blocked from this IP | Check the key, channels, and allowed IPs on the API Keys page |
+    | `10` | `403` | WhatsApp is not enabled on this account | Contact SpringEdge support |
+    | `4` | `429` | Rate limit exceeded (300 calls/min per key) | Wait the seconds in `Retry-After` |
+    | `100` | `400` / `404` | Missing or invalid field, or unknown ID | Check `error.error_data.details` |
+    | `131008` | `400` | Required template parameter is missing or empty | Supply every header, body, and button value |
+    | `132000` | `400` | Number of values does not match template variables | Match the template variable count |
+    | `132001` | `400` | No approved template with that name and language | Check template name, language code, and `APPROVED` status |
+    | `132012` | `400` | Parameter type mismatch (e.g. missing image for image header) | Match the template header type |
+    | `131047` | `400` | More than 24 hours since the customer last wrote | Send an approved template instead |
+    | `131050` | `400` | Customer opted out of marketing messages | Do not send marketing templates to this number |
+    | `131042` | `400` | Insufficient wallet balance | Add funds to your SpringEdge wallet |
+    | `133010` | `400` | WhatsApp number is disconnected | Reconnect it under WhatsApp > Connections |
+    | `131026` | `400` / webhook | Message undeliverable (e.g. number not on WhatsApp) | Verify the number; do not retry blindly |
+    | `131049` | webhook | WhatsApp held back a marketing message | Wait at least 24 hours before trying again |
+    | `131053` | `400` / webhook | Media link unreachable or unsupported format/size | Use a public HTTPS link and supported type/size |
+    | `131000` | `409` / `503` / `504` | Upstream timeout or in-flight `Idempotency-Key` | Check status before sending again |
+  contact:
+    name: Spring Edge
+    email: contact@springedge.com
+    url: https://www.springedge.com
+servers:
+  - url: https://web.springedge.com/api/whatsapp/v1
+    description: Production SpringEdge WhatsApp API
+security:
+  - apiKey: []
+tags:
+  - name: Setup
+    description: Inspect connected WhatsApp numbers and approved templates (free, sends nothing).
+  - name: Messages
+    description: Send WhatsApp messages, mark incoming messages read, and check status.
+  - name: Media
+    description: Upload media for reuse and inspect or download customer-sent media.
+paths:
+  /{phoneNumberId}/messages:
+    post:
+      operationId: sendMessage
+      tags:
+        - Messages
+      summary: Send a WhatsApp message or mark a message as read
+      description: >-
+        Send any WhatsApp message type (template, text, image, document, video, audio,
+        sticker, interactive buttons/list/CTA link, location, contacts, reaction) or
+        mark an incoming customer message as read. Templates work any time; all other
+        message types require an open 24-hour customer care window.
+      parameters:
+        - $ref: "#/components/parameters/PhoneNumberId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/SendTemplateMessage"
+                - $ref: "#/components/schemas/SendTextMessage"
+                - $ref: "#/components/schemas/SendImageMessage"
+                - $ref: "#/components/schemas/SendDocumentMessage"
+                - $ref: "#/components/schemas/SendVideoMessage"
+                - $ref: "#/components/schemas/SendAudioMessage"
+                - $ref: "#/components/schemas/SendStickerMessage"
+                - $ref: "#/components/schemas/SendButtonsMessage"
+                - $ref: "#/components/schemas/SendListMessage"
+                - $ref: "#/components/schemas/SendLinkButtonMessage"
+                - $ref: "#/components/schemas/SendLocationMessage"
+                - $ref: "#/components/schemas/SendContactsMessage"
+                - $ref: "#/components/schemas/SendReactionMessage"
+                - $ref: "#/components/schemas/MarkMessageRead"
+            examples:
+              templateText:
+                summary: Template with text variables
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: template
+                  template:
+                    name: order_update
+                    language:
+                      code: en
+                    components:
+                      - type: body
+                        parameters:
+                          - type: text
+                            text: Asha
+                          - type: text
+                            text: "#1042"
+                  biz_opaque_callback_data: order-1042
+              templatePdfHeader:
+                summary: Template with PDF header
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: template
+                  template:
+                    name: invoice_ready
+                    language:
+                      code: en
+                    components:
+                      - type: header
+                        parameters:
+                          - type: document
+                            document:
+                              link: https://example.com/invoice-1042.pdf
+                              filename: Invoice 1042.pdf
+                      - type: body
+                        parameters:
+                          - type: text
+                            text: Asha
+              templateImageAndButtons:
+                summary: Template with image header and buttons
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: template
+                  template:
+                    name: festive_offer
+                    language:
+                      code: en
+                    components:
+                      - type: header
+                        parameters:
+                          - type: image
+                            image:
+                              link: https://example.com/offer.jpg
+                      - type: body
+                        parameters:
+                          - type: text
+                            text: Asha
+                      - type: button
+                        sub_type: url
+                        index: "0"
+                        parameters:
+                          - type: text
+                            text: offers/festive
+                      - type: button
+                        sub_type: copy_code
+                        index: "1"
+                        parameters:
+                          - type: coupon_code
+                            coupon_code: SAVE20
+              templateNamedVariables:
+                summary: Template with named variables
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: template
+                  template:
+                    name: appointment_reminder
+                    language:
+                      code: en
+                    components:
+                      - type: body
+                        parameters:
+                          - type: text
+                            parameter_name: first_name
+                            text: Asha
+                          - type: text
+                            parameter_name: date
+                            text: 31 December
+              templateOtp:
+                summary: Authentication OTP template
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: template
+                  template:
+                    name: otp
+                    language:
+                      code: en
+                    components:
+                      - type: body
+                        parameters:
+                          - type: text
+                            text: "482913"
+                      - type: button
+                        sub_type: url
+                        index: "0"
+                        parameters:
+                          - type: text
+                            text: "482913"
+              text:
+                summary: Text message with link preview
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: text
+                  text:
+                    body: "Your order has shipped: https://example.com/track/1042"
+                    preview_url: true
+              replyText:
+                summary: Reply quoting a customer message
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  context:
+                    message_id: wamid.HBgN...
+                  type: text
+                  text:
+                    body: Yes, it is in stock.
+              image:
+                summary: Image message by link
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: image
+                  image:
+                    link: https://example.com/product.jpg
+                    caption: Back in stock
+              document:
+                summary: Document message by uploaded media ID
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: document
+                  document:
+                    id: MEDIA-1a2b3c4d
+                    filename: Invoice 1042.pdf
+                    caption: Your invoice
+              video:
+                summary: Video message
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: video
+                  video:
+                    link: https://example.com/how-to.mp4
+                    caption: How to set it up
+              audio:
+                summary: Audio message
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: audio
+                  audio:
+                    link: https://example.com/message.mp3
+              sticker:
+                summary: Sticker message (link only)
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: sticker
+                  sticker:
+                    link: https://example.com/thanks.webp
+              interactiveButtons:
+                summary: Interactive reply buttons
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: interactive
+                  interactive:
+                    type: button
+                    body:
+                      text: Is tomorrow good for delivery?
+                    action:
+                      buttons:
+                        - type: reply
+                          reply:
+                            id: delivery-yes
+                            title: Yes
+                        - type: reply
+                          reply:
+                            id: delivery-change
+                            title: Change the date
+              interactiveList:
+                summary: Interactive list menu
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: interactive
+                  interactive:
+                    type: list
+                    body:
+                      text: What do you need help with?
+                    action:
+                      button: Choose
+                      sections:
+                        - title: Orders
+                          rows:
+                            - id: track
+                              title: Track my order
+                            - id: return
+                              title: Return an item
+                              description: Within 7 days
+              interactiveLinkButton:
+                summary: Interactive call-to-action URL button
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: interactive
+                  interactive:
+                    type: cta_url
+                    body:
+                      text: Your bill is ready.
+                    action:
+                      name: cta_url
+                      parameters:
+                        display_text: Pay now
+                        url: https://example.com/pay/1042
+              location:
+                summary: Location pin
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: location
+                  location:
+                    latitude: 12.9716
+                    longitude: 77.5946
+                    name: Our store
+                    address: MG Road, Bengaluru
+              contacts:
+                summary: Contact card
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: contacts
+                  contacts:
+                    - name:
+                        formatted_name: Ravi Kumar
+                        first_name: Ravi
+                      phones:
+                        - phone: "+919800000000"
+                          type: WORK
+                          wa_id: "919800000000"
+              reaction:
+                summary: React to a customer message
+                value:
+                  messaging_product: whatsapp
+                  to: "919876543210"
+                  type: reaction
+                  reaction:
+                    message_id: wamid.HBgN...
+                    emoji: 👍
+              markAsRead:
+                summary: Mark an incoming message as read
+                value:
+                  messaging_product: whatsapp
+                  status: read
+                  message_id: wamid.HBgN...
+      responses:
+        "200":
+          description: Message accepted for delivery or marked as read.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/SendMessageReply"
+                  - $ref: "#/components/schemas/MarkReadReply"
+              examples:
+                templateAccepted:
+                  summary: Template accepted
+                  value:
+                    messaging_product: whatsapp
+                    contacts:
+                      - input: "919876543210"
+                        wa_id: "919876543210"
+                    messages:
+                      - id: wamid.HBgM...
+                        message_status: accepted
+                sessionSent:
+                  summary: Session message sent
+                  value:
+                    messaging_product: whatsapp
+                    contacts:
+                      - input: "919876543210"
+                        wa_id: "919876543210"
+                    messages:
+                      - id: wamid.HBgM...
+                markedRead:
+                  summary: Marked as read
+                  value:
+                    success: true
+        "400":
+          $ref: "#/components/responses/SendBadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/IdempotencyConflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /{phoneNumberId}/media:
+    post:
+      operationId: uploadMedia
+      tags:
+        - Media
+      summary: Upload a media file
+      description: >-
+        Upload a file (up to 10 MB) that does not have a public HTTPS URL. Returns a
+        media ID you can reuse in messages for 30 days. Stickers cannot be uploaded
+        and must be sent by HTTPS link.
+      parameters:
+        - $ref: "#/components/parameters/PhoneNumberId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/UploadMediaRequest"
+      responses:
+        "200":
+          description: Media uploaded successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadMediaReply"
+              examples:
+                uploaded:
+                  summary: Uploaded file ID
+                  value:
+                    id: MEDIA-1a2b3c4d
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /{mediaId}:
+    get:
+      operationId: getMediaInfo
+      tags:
+        - Media
+      summary: Get customer media metadata
+      description: >-
+        Get the MIME type, SHA-256 hash, file size, and download URL for a file sent
+        by a customer. Works for incoming customer media IDs received via webhooks.
+      parameters:
+        - $ref: "#/components/parameters/MediaId"
+      responses:
+        "200":
+          description: Media file metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaInfoReply"
+              examples:
+                imageMetadata:
+                  summary: Incoming image info
+                  value:
+                    messaging_product: whatsapp
+                    id: MEDIA-IN-1
+                    url: https://web.springedge.com/api/whatsapp/v1/media/MEDIA-IN-1
+                    mime_type: image/jpeg
+                    sha256: SfInY0gG...
+                    file_size: 48120
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /media/{mediaId}:
+    get:
+      operationId: downloadMedia
+      tags:
+        - Media
+      summary: Download customer media bytes
+      description: >-
+        Download the raw bytes of a file sent by a customer (photos, videos, voice notes,
+        and documents are kept for 90 days).
+      parameters:
+        - $ref: "#/components/parameters/MediaId"
+      responses:
+        "200":
+          description: Raw media file bytes.
+          content:
+            "*/*":
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /messages/{messageId}:
+    get:
+      operationId: getMessageStatus
+      tags:
+        - Messages
+      summary: Get message status
+      description: >-
+        Look up the latest delivery status (`accepted`, `sent`, `delivered`, `read`, or
+        `failed`) for a message you sent. Use webhooks for live updates.
+      parameters:
+        - $ref: "#/components/parameters/MessageId"
+      responses:
+        "200":
+          description: Latest status for the message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageStatusReply"
+              examples:
+                delivered:
+                  summary: Delivered message
+                  value:
+                    id: wamid.HBgM...
+                    status: delivered
+                    timestamp: "1765005302"
+                    recipient_id: "919876543210"
+                    biz_opaque_callback_data: order-1042
+                    pricing:
+                      category: utility
+                failed:
+                  summary: Failed message
+                  value:
+                    id: wamid.HBgM...
+                    status: failed
+                    timestamp: "1765005303"
+                    recipient_id: "919876543210"
+                    errors:
+                      - code: 131026
+                        title: Message undeliverable
+                        message: Message undeliverable
+                        error_data:
+                          details: Message Undeliverable.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /{wabaId}/message_templates:
+    get:
+      operationId: listTemplates
+      tags:
+        - Setup
+      summary: List message templates
+      description: >-
+        Returns all templates on your WhatsApp Business Account at once (no pagination).
+        Filter optionally by exact template `name` and approval `status`.
+      parameters:
+        - $ref: "#/components/parameters/WabaId"
+        - name: name
+          in: query
+          required: false
+          description: Exact template name filter.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+        - name: status
+          in: query
+          required: false
+          description: Filter by template approval status.
+          schema:
+            type: string
+            enum:
+              - APPROVED
+              - PENDING
+              - REJECTED
+              - PAUSED
+      responses:
+        "200":
+          description: List of WhatsApp templates.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplateListReply"
+              examples:
+                templates:
+                  summary: Account templates
+                  value:
+                    data:
+                      - id: "1001"
+                        name: order_update
+                        language: en
+                        status: APPROVED
+                        category: UTILITY
+                        components:
+                          - type: BODY
+                            text: "Hi {{1}}, order {{2}} has shipped."
+                      - id: "1004"
+                        name: otp
+                        language: en
+                        status: APPROVED
+                        category: AUTHENTICATION
+                        components:
+                          - type: BODY
+                            text: "*{{1}}* is your verification code."
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /{wabaId}/phone_numbers:
+    get:
+      operationId: listPhoneNumbers
+      tags:
+        - Setup
+      summary: List connected phone numbers
+      description: >-
+        Lists the WhatsApp Business phone numbers connected to your WABA with their
+        `id` (`phoneNumberId`), display phone number, verified name, and quality rating.
+      parameters:
+        - $ref: "#/components/parameters/WabaId"
+      responses:
+        "200":
+          description: Connected phone numbers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PhoneNumberListReply"
+              examples:
+                numbers:
+                  summary: Connected numbers
+                  value:
+                    data:
+                      - id: "102938475610293"
+                        display_phone_number: "+91 98000 00000"
+                        verified_name: SpringEdge Demo Business
+                        quality_rating: GREEN
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+webhooks:
+  messages:
+    post:
+      operationId: onWhatsAppWebhook
+      summary: Delivery status updates and incoming customer messages
+      description: >-
+        SpringEdge sends an HTTP POST to your HTTPS webhook URL (port 443, no redirects)
+        for delivery status updates (`sent`, `delivered`, `read`, `failed`) on API-sent
+        messages and for every incoming customer message. Unlike Meta, there is no
+        `hub.challenge` verification GET request.
+
+
+        Verify `X-Hub-Signature-256` against the raw request body using your webhook
+        signing secret (`sha256=` + lowercase hex HMAC-SHA256). Reply with `2xx` within
+        10 seconds. SpringEdge retries after about 1, 5, and 15 minutes, then stops.
+        Duplicate events and out-of-order statuses (such as `read` before `delivered`)
+        can occur. No delivery updates are sent for campaigns, inbox replies, or
+        automatic replies.
+      security: []
+      parameters:
+        - name: X-Hub-Signature-256
+          in: header
+          required: true
+          description: >-
+            HMAC-SHA256 signature of the raw JSON request body using your signing secret,
+            formatted as `sha256=<64-hex-chars>`.
+          schema:
+            type: string
+            pattern: '^sha256=[0-9a-f]{64}$'
+          example: sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookPayload"
+            examples:
+              statusDelivered:
+                summary: Delivery update (delivered)
+                value:
+                  object: whatsapp_business_account
+                  entry:
+                    - id: "987654321098765"
+                      changes:
+                        - field: messages
+                          value:
+                            messaging_product: whatsapp
+                            metadata:
+                              display_phone_number: "919800000000"
+                              phone_number_id: "102938475610293"
+                            statuses:
+                              - id: wamid.HBgM...
+                                status: delivered
+                                timestamp: "1765005302"
+                                recipient_id: "919876543210"
+                                biz_opaque_callback_data: order-1042
+                                pricing:
+                                  billable: true
+                                  pricing_model: PMP
+                                  category: utility
+                                  type: regular
+              statusFailed:
+                summary: Delivery update (failed)
+                value:
+                  object: whatsapp_business_account
+                  entry:
+                    - id: "987654321098765"
+                      changes:
+                        - field: messages
+                          value:
+                            messaging_product: whatsapp
+                            metadata:
+                              display_phone_number: "919800000000"
+                              phone_number_id: "102938475610293"
+                            statuses:
+                              - id: wamid.HBgM...
+                                status: failed
+                                timestamp: "1765005303"
+                                recipient_id: "919876543210"
+                                biz_opaque_callback_data: order-1042
+                                errors:
+                                  - code: 131026
+                                    title: Message undeliverable
+                                    message: Message undeliverable
+                                    error_data:
+                                      details: Message Undeliverable.
+              customerText:
+                summary: Incoming customer text message
+                value:
+                  object: whatsapp_business_account
+                  entry:
+                    - id: "987654321098765"
+                      changes:
+                        - field: messages
+                          value:
+                            messaging_product: whatsapp
+                            metadata:
+                              display_phone_number: "919800000000"
+                              phone_number_id: "102938475610293"
+                            contacts:
+                              - wa_id: "919876543210"
+                                profile:
+                                  name: Asha
+                            messages:
+                              - from: "919876543210"
+                                id: wamid.HBgN...
+                                timestamp: "1765005400"
+                                type: text
+                                text:
+                                  body: Where is my order?
+              customerButtonReply:
+                summary: Incoming interactive button reply
+                value:
+                  object: whatsapp_business_account
+                  entry:
+                    - id: "987654321098765"
+                      changes:
+                        - field: messages
+                          value:
+                            messaging_product: whatsapp
+                            metadata:
+                              display_phone_number: "919800000000"
+                              phone_number_id: "102938475610293"
+                            contacts:
+                              - wa_id: "919876543210"
+                                profile:
+                                  name: Asha
+                            messages:
+                              - from: "919876543210"
+                                id: wamid.HBgN...
+                                timestamp: "1765005400"
+                                context:
+                                  from: "919800000000"
+                                  id: wamid.HBgM...
+                                type: interactive
+                                interactive:
+                                  type: button_reply
+                                  button_reply:
+                                    id: delivery-yes
+                                    title: Yes
+              customerImage:
+                summary: Incoming customer image
+                value:
+                  object: whatsapp_business_account
+                  entry:
+                    - id: "987654321098765"
+                      changes:
+                        - field: messages
+                          value:
+                            messaging_product: whatsapp
+                            metadata:
+                              display_phone_number: "919800000000"
+                              phone_number_id: "102938475610293"
+                            contacts:
+                              - wa_id: "919876543210"
+                                profile:
+                                  name: Asha
+                            messages:
+                              - from: "919876543210"
+                                id: wamid.HBgN...
+                                timestamp: "1765005400"
+                                type: image
+                                image:
+                                  caption: It arrived damaged
+                                  mime_type: image/jpeg
+                                  sha256: SfInY0gG...
+                                  id: MEDIA-IN-1
+      responses:
+        "200":
+          description: Webhook received. Answer 2xx within 10 seconds to prevent retries.
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: apikey
+      description: >-
+        SpringEdge API key (panel > API Keys, WhatsApp enabled). `X-API-Key` and
+        `Authorization: Bearer` headers are also supported.
+  parameters:
+    PhoneNumberId:
+      name: phoneNumberId
+      in: path
+      required: true
+      description: WhatsApp Business phone number ID (panel > WhatsApp > Connections).
+      schema:
+        type: string
+        minLength: 1
+    WabaId:
+      name: wabaId
+      in: path
+      required: true
+      description: WhatsApp Business Account ID (WABA ID).
+      schema:
+        type: string
+        minLength: 1
+    MediaId:
+      name: mediaId
+      in: path
+      required: true
+      description: Media ID from an upload response or incoming customer webhook.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 256
+    MessageId:
+      name: messageId
+      in: path
+      required: true
+      description: WhatsApp message ID (`wamid...`) returned when sending.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        Unique key per message (1-100 printable ASCII characters, no spaces). Retrying
+        with the same key returns the original message ID without sending or charging
+        twice. Not used when marking a message as read.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+        pattern: '^[!-~]{1,100}$'
+  responses:
+    BadRequest:
+      description: Invalid request or parameter.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MetaErrorReply"
+          examples:
+            invalidParameter:
+              summary: Missing or invalid parameter (100)
+              value:
+                error:
+                  message: "(#100) Invalid parameter"
+                  type: OAuthException
+                  code: 100
+                  error_data:
+                    messaging_product: whatsapp
+                    details: file and messaging_product are required.
+    SendBadRequest:
+      description: Message rejected due to invalid input, template mismatch, or closed 24-hour window.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MetaErrorReply"
+          examples:
+            templateNotApproved:
+              summary: Template not approved or wrong name/language (132001)
+              value:
+                error:
+                  message: "(#132001) Template name does not exist in the translation"
+                  type: OAuthException
+                  code: 132001
+                  error_data:
+                    messaging_product: whatsapp
+                    details: No approved template with that name and language.
+            wrongParamCount:
+              summary: Wrong number of template values (132000)
+              value:
+                error:
+                  message: "(#132000) Number of parameters does not match the expected number of params"
+                  type: OAuthException
+                  code: 132000
+                  error_data:
+                    messaging_product: whatsapp
+                    details: The template has 2 variables, 1 value was given.
+            windowClosed:
+              summary: 24-hour window closed (131047)
+              value:
+                error:
+                  message: "(#131047) Re-engagement message"
+                  type: OAuthException
+                  code: 131047
+                  error_data:
+                    messaging_product: whatsapp
+                    details: "The 24-hour window is closed: WhatsApp only allows a template until the customer writes again."
+            undeliverable:
+              summary: Number not on WhatsApp (131026)
+              value:
+                error:
+                  message: "(#131026) Message undeliverable"
+                  type: OAuthException
+                  code: 131026
+                  error_data:
+                    messaging_product: whatsapp
+                    details: The number isn't on WhatsApp.
+    Unauthorized:
+      description: Invalid API key, or key restricted by channel or IP address.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MetaErrorReply"
+          examples:
+            invalidKey:
+              summary: Invalid API key (190)
+              value:
+                error:
+                  message: "(#190) Invalid OAuth access token"
+                  type: OAuthException
+                  code: 190
+                  error_data:
+                    messaging_product: whatsapp
+                    details: Invalid API key, or the key isn't allowed from this IP or for WhatsApp.
+    Forbidden:
+      description: WhatsApp is not enabled on this account.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MetaErrorReply"
+          examples:
+            notEnabled:
+              summary: Permission denied (10)
+              value:
+                error:
+                  message: "(#10) Application does not have permission for this action"
+                  type: OAuthException
+                  code: 10
+                  error_data:
+                    messaging_product: whatsapp
+                    details: WhatsApp is not enabled on this account.
+    NotFound:
+      description: Phone number ID, WABA ID, message ID, or media ID was not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MetaErrorReply"
+          examples:
+            notFound:
+              summary: Unknown resource (100)
+              value:
+                error:
+                  message: "(#100) Unsupported get request"
+                  type: OAuthException
+                  code: 100
+                  error_data:
+                    messaging_product: whatsapp
+                    details: No such message.
+    IdempotencyConflict:
+      description: An earlier request with the same `Idempotency-Key` is still in flight.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MetaErrorReply"
+          examples:
+            inFlight:
+              summary: Request still in progress (131000)
+              value:
+                error:
+                  message: "(#131000) Something went wrong"
+                  type: OAuthException
+                  code: 131000
+                  error_data:
+                    messaging_product: whatsapp
+                    details: An earlier request with the same Idempotency-Key has no result yet.
+    RateLimited:
+      description: Rate limit of 300 calls/min per API key exceeded. Wait the seconds in `Retry-After`.
+      headers:
+        Retry-After:
+          description: Seconds to wait before sending another request.
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MetaErrorReply"
+          examples:
+            rateLimited:
+              summary: Rate limit exceeded (4)
+              value:
+                error:
+                  message: "(#4) Application request limit reached"
+                  type: OAuthException
+                  code: 4
+                  error_data:
+                    messaging_product: whatsapp
+                    details: Too many calls in a minute (300 per key).
+    ServiceUnavailable:
+      description: Upstream WhatsApp timeout or media not ready yet. Check status before retrying sends.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MetaErrorReply"
+          examples:
+            unavailable:
+              summary: Upstream unavailable (131000)
+              value:
+                error:
+                  message: "(#131000) Something went wrong"
+                  type: OAuthException
+                  code: 131000
+                  error_data:
+                    messaging_product: whatsapp
+                    details: No answer from WhatsApp. Check the message status before sending again.
+  schemas:
+    MessagingProduct:
+      type: string
+      enum:
+        - whatsapp
+      description: Must be `whatsapp`.
+    WhatsAppRecipient:
+      type: string
+      pattern: '^\+?[0-9]{8,15}$'
+      description: >-
+        Recipient number with country code (e.g. `919876543210`). Numbers outside India
+        must start with `+`; 10 digits without `+` are read as an Indian mobile number.
+    MessageContext:
+      type: object
+      required:
+        - message_id
+      properties:
+        message_id:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Incoming customer message ID (`wamid...`) to quote in this reply.
+    CallbackReference:
+      type: string
+      minLength: 1
+      maxLength: 512
+      description: Your own reference string returned unchanged in webhooks and `GET /messages/{messageId}`.
+    HttpsUrl:
+      type: string
+      format: uri
+      pattern: '^https://\S+$'
+      description: Public `https://` URL.
+    HttpOrHttpsUrl:
+      type: string
+      format: uri
+      pattern: '^https?://\S+$'
+      description: Public `http://` or `https://` URL.
+    MediaIdString:
+      type: string
+      minLength: 1
+      maxLength: 256
+      description: Media ID returned by `POST /{phoneNumberId}/media`.
+    MediaImage:
+      type: object
+      properties:
+        link:
+          $ref: "#/components/schemas/HttpsUrl"
+        id:
+          $ref: "#/components/schemas/MediaIdString"
+        caption:
+          type: string
+          minLength: 1
+          maxLength: 1024
+      oneOf:
+        - required:
+            - link
+        - required:
+            - id
+      description: JPG or PNG image up to 5 MB. Provide either `link` or `id`, never both.
+    MediaDocument:
+      type: object
+      properties:
+        link:
+          $ref: "#/components/schemas/HttpsUrl"
+        id:
+          $ref: "#/components/schemas/MediaIdString"
+        filename:
+          type: string
+          minLength: 1
+          maxLength: 240
+        caption:
+          type: string
+          minLength: 1
+          maxLength: 1024
+      oneOf:
+        - required:
+            - link
+        - required:
+            - id
+      description: PDF, Word, Excel, PowerPoint, or TXT up to 100 MB by link (10 MB uploaded). Provide either `link` or `id`, never both.
+    MediaVideo:
+      type: object
+      properties:
+        link:
+          $ref: "#/components/schemas/HttpsUrl"
+        id:
+          $ref: "#/components/schemas/MediaIdString"
+        caption:
+          type: string
+          minLength: 1
+          maxLength: 1024
+      oneOf:
+        - required:
+            - link
+        - required:
+            - id
+      description: MP4 or 3GP video up to 16 MB. Provide either `link` or `id`, never both.
+    MediaAudio:
+      type: object
+      properties:
+        link:
+          $ref: "#/components/schemas/HttpsUrl"
+        id:
+          $ref: "#/components/schemas/MediaIdString"
+      oneOf:
+        - required:
+            - link
+        - required:
+            - id
+      description: MP3, M4A, AAC, AMR, or OGG (Opus) audio up to 16 MB. Captions are not allowed. Provide either `link` or `id`, never both.
+    MediaSticker:
+      type: object
+      required:
+        - link
+      properties:
+        link:
+          $ref: "#/components/schemas/HttpsUrl"
+      description: WebP sticker (512x512, up to 100 KB static or 500 KB animated). Sent by link only.
+    TemplateHeaderComponent:
+      type: object
+      required:
+        - type
+        - parameters
+      properties:
+        type:
+          type: string
+          enum:
+            - header
+        parameters:
+          type: array
+          minItems: 1
+          items:
+            oneOf:
+              - type: object
+                required:
+                  - type
+                  - text
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - text
+                  text:
+                    type: string
+                    minLength: 1
+                  parameter_name:
+                    type: string
+                    minLength: 1
+              - type: object
+                required:
+                  - type
+                  - image
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - image
+                  image:
+                    $ref: "#/components/schemas/MediaImage"
+              - type: object
+                required:
+                  - type
+                  - document
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - document
+                  document:
+                    $ref: "#/components/schemas/MediaDocument"
+              - type: object
+                required:
+                  - type
+                  - video
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - video
+                  video:
+                    $ref: "#/components/schemas/MediaVideo"
+    TemplateBodyComponent:
+      type: object
+      required:
+        - type
+        - parameters
+      properties:
+        type:
+          type: string
+          enum:
+            - body
+        parameters:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required:
+              - type
+              - text
+            properties:
+              type:
+                type: string
+                enum:
+                  - text
+              text:
+                type: string
+                minLength: 1
+              parameter_name:
+                type: string
+                minLength: 1
+                description: Variable name for named-parameter templates (e.g. `first_name`).
+    TemplateButtonComponent:
+      type: object
+      required:
+        - type
+        - sub_type
+        - index
+        - parameters
+      properties:
+        type:
+          type: string
+          enum:
+            - button
+        sub_type:
+          type: string
+          enum:
+            - url
+            - copy_code
+            - quick_reply
+        index:
+          type: string
+          pattern: '^[0-9]+$'
+          description: Zero-based button index in the approved template.
+        parameters:
+          type: array
+          minItems: 1
+          items:
+            oneOf:
+              - type: object
+                required:
+                  - type
+                  - text
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - text
+                  text:
+                    type: string
+                    minLength: 1
+              - type: object
+                required:
+                  - type
+                  - coupon_code
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - coupon_code
+                  coupon_code:
+                    type: string
+                    minLength: 1
+              - type: object
+                required:
+                  - type
+                  - payload
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - payload
+                  payload:
+                    type: string
+                    minLength: 1
+    SendTemplateMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - template
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - template
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        template:
+          type: object
+          required:
+            - name
+            - language
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 512
+              description: Exact name of an `APPROVED` template.
+            language:
+              type: object
+              required:
+                - code
+              properties:
+                code:
+                  type: string
+                  minLength: 1
+                  maxLength: 20
+                  description: Template language code (e.g. `en`, `en_US`, `hi`).
+            components:
+              type: array
+              items:
+                oneOf:
+                  - $ref: "#/components/schemas/TemplateHeaderComponent"
+                  - $ref: "#/components/schemas/TemplateBodyComponent"
+                  - $ref: "#/components/schemas/TemplateButtonComponent"
+    SendTextMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - text
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - text
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        text:
+          type: object
+          required:
+            - body
+          properties:
+            body:
+              type: string
+              minLength: 1
+              maxLength: 4096
+            preview_url:
+              type: boolean
+              description: Set `true` to show a link preview for the first URL in `body`.
+    SendImageMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - image
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - image
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        image:
+          $ref: "#/components/schemas/MediaImage"
+    SendDocumentMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - document
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - document
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        document:
+          $ref: "#/components/schemas/MediaDocument"
+    SendVideoMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - video
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - video
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        video:
+          $ref: "#/components/schemas/MediaVideo"
+    SendAudioMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - audio
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - audio
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        audio:
+          $ref: "#/components/schemas/MediaAudio"
+    SendStickerMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - sticker
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - sticker
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        sticker:
+          $ref: "#/components/schemas/MediaSticker"
+    InteractiveHeader:
+      type: object
+      required:
+        - type
+        - text
+      properties:
+        type:
+          type: string
+          enum:
+            - text
+        text:
+          type: string
+          minLength: 1
+          maxLength: 60
+    InteractiveFooter:
+      type: object
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 60
+    SendButtonsMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - interactive
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - interactive
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        interactive:
+          type: object
+          required:
+            - type
+            - body
+            - action
+          properties:
+            type:
+              type: string
+              enum:
+                - button
+            header:
+              $ref: "#/components/schemas/InteractiveHeader"
+            body:
+              type: object
+              required:
+                - text
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 1024
+            footer:
+              $ref: "#/components/schemas/InteractiveFooter"
+            action:
+              type: object
+              required:
+                - buttons
+              properties:
+                buttons:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - reply
+                    properties:
+                      type:
+                        type: string
+                        enum:
+                          - reply
+                      reply:
+                        type: object
+                        required:
+                          - id
+                          - title
+                        properties:
+                          id:
+                            type: string
+                            minLength: 1
+                            maxLength: 256
+                          title:
+                            type: string
+                            minLength: 1
+                            maxLength: 20
+    SendListMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - interactive
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - interactive
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        interactive:
+          type: object
+          required:
+            - type
+            - body
+            - action
+          properties:
+            type:
+              type: string
+              enum:
+                - list
+            header:
+              $ref: "#/components/schemas/InteractiveHeader"
+            body:
+              type: object
+              required:
+                - text
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+            footer:
+              $ref: "#/components/schemas/InteractiveFooter"
+            action:
+              type: object
+              required:
+                - button
+                - sections
+              properties:
+                button:
+                  type: string
+                  minLength: 1
+                  maxLength: 20
+                sections:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items:
+                    type: object
+                    required:
+                      - rows
+                    properties:
+                      title:
+                        type: string
+                        minLength: 1
+                        maxLength: 24
+                      rows:
+                        type: array
+                        minItems: 1
+                        maxItems: 10
+                        items:
+                          type: object
+                          required:
+                            - id
+                            - title
+                          properties:
+                            id:
+                              type: string
+                              minLength: 1
+                              maxLength: 200
+                            title:
+                              type: string
+                              minLength: 1
+                              maxLength: 24
+                            description:
+                              type: string
+                              minLength: 1
+                              maxLength: 72
+    SendLinkButtonMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - interactive
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - interactive
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        interactive:
+          type: object
+          required:
+            - type
+            - body
+            - action
+          properties:
+            type:
+              type: string
+              enum:
+                - cta_url
+            header:
+              $ref: "#/components/schemas/InteractiveHeader"
+            body:
+              type: object
+              required:
+                - text
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 1024
+            footer:
+              $ref: "#/components/schemas/InteractiveFooter"
+            action:
+              type: object
+              required:
+                - name
+                - parameters
+              properties:
+                name:
+                  type: string
+                  enum:
+                    - cta_url
+                parameters:
+                  type: object
+                  required:
+                    - display_text
+                    - url
+                  properties:
+                    display_text:
+                      type: string
+                      minLength: 1
+                      maxLength: 20
+                    url:
+                      $ref: "#/components/schemas/HttpOrHttpsUrl"
+    SendLocationMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - location
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - location
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        location:
+          type: object
+          required:
+            - latitude
+            - longitude
+          properties:
+            latitude:
+              type: number
+              minimum: -90
+              maximum: 90
+            longitude:
+              type: number
+              minimum: -180
+              maximum: 180
+            name:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            address:
+              type: string
+              minLength: 1
+              maxLength: 1000
+    ContactCard:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: object
+          required:
+            - formatted_name
+          properties:
+            formatted_name:
+              type: string
+              minLength: 1
+            first_name:
+              type: string
+            last_name:
+              type: string
+            middle_name:
+              type: string
+            prefix:
+              type: string
+            suffix:
+              type: string
+        phones:
+          type: array
+          items:
+            type: object
+            properties:
+              phone:
+                type: string
+              type:
+                type: string
+              wa_id:
+                type: string
+        emails:
+          type: array
+          items:
+            type: object
+            properties:
+              email:
+                type: string
+              type:
+                type: string
+        org:
+          type: object
+          properties:
+            company:
+              type: string
+            department:
+              type: string
+            title:
+              type: string
+    SendContactsMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - contacts
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - contacts
+        context:
+          $ref: "#/components/schemas/MessageContext"
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        contacts:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ContactCard"
+    SendReactionMessage:
+      type: object
+      required:
+        - messaging_product
+        - to
+        - type
+        - reaction
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        to:
+          $ref: "#/components/schemas/WhatsAppRecipient"
+        type:
+          type: string
+          enum:
+            - reaction
+        biz_opaque_callback_data:
+          $ref: "#/components/schemas/CallbackReference"
+        reaction:
+          type: object
+          required:
+            - message_id
+            - emoji
+          properties:
+            message_id:
+              type: string
+              minLength: 1
+              maxLength: 512
+              description: Message ID (`wamid...`) to react to.
+            emoji:
+              type: string
+              maxLength: 10
+              description: Single emoji character, or `""` to remove an existing reaction.
+    MarkMessageRead:
+      type: object
+      required:
+        - messaging_product
+        - status
+        - message_id
+      additionalProperties: false
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        status:
+          type: string
+          enum:
+            - read
+        message_id:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Incoming customer message ID (`wamid...`) to mark as read.
+    SendMessageReply:
+      type: object
+      required:
+        - messaging_product
+        - contacts
+        - messages
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        contacts:
+          type: array
+          items:
+            type: object
+            required:
+              - input
+              - wa_id
+            properties:
+              input:
+                type: string
+              wa_id:
+                type: string
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required:
+              - id
+            properties:
+              id:
+                type: string
+                description: Message ID (`wamid...`) for status lookups and webhooks.
+              message_status:
+                type: string
+                description: Present on template sends (e.g. `accepted`).
+    MarkReadReply:
+      type: object
+      required:
+        - success
+      additionalProperties: false
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
+    UploadMediaRequest:
+      type: object
+      required:
+        - messaging_product
+        - type
+        - file
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        type:
+          type: string
+          enum:
+            - image/jpeg
+            - image/png
+            - application/pdf
+            - text/plain
+            - application/msword
+            - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+            - application/vnd.ms-excel
+            - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+            - application/vnd.ms-powerpoint
+            - application/vnd.openxmlformats-officedocument.presentationml.presentation
+            - video/mp4
+            - video/3gpp
+            - audio/mpeg
+            - audio/mp4
+            - audio/aac
+            - audio/amr
+            - audio/ogg
+          description: MIME type of the uploaded file.
+        file:
+          type: string
+          format: binary
+          description: File binary content (maximum 10 MB).
+    UploadMediaReply:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/MediaIdString"
+    MediaInfoReply:
+      type: object
+      required:
+        - id
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        id:
+          $ref: "#/components/schemas/MediaIdString"
+        url:
+          type:
+            - string
+            - "null"
+          format: uri
+        mime_type:
+          type:
+            - string
+            - "null"
+        sha256:
+          type:
+            - string
+            - "null"
+        file_size:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+    MessageErrorItem:
+      type: object
+      properties:
+        code:
+          type: integer
+        title:
+          type: string
+        message:
+          type: string
+        error_data:
+          type: object
+          properties:
+            details:
+              type: string
+    MessageStatusReply:
+      type: object
+      required:
+        - id
+        - status
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - accepted
+            - sent
+            - delivered
+            - read
+            - failed
+        timestamp:
+          oneOf:
+            - type: string
+            - type: integer
+          description: Unix timestamp in seconds.
+        recipient_id:
+          type: string
+        biz_opaque_callback_data:
+          type: string
+        pricing:
+          type: object
+          properties:
+            billable:
+              type: boolean
+            pricing_model:
+              type: string
+            category:
+              type: string
+            type:
+              type: string
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/MessageErrorItem"
+    TemplateSummary:
+      type: object
+      required:
+        - name
+        - language
+        - status
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        language:
+          type: string
+        status:
+          type: string
+          enum:
+            - APPROVED
+            - PENDING
+            - REJECTED
+            - PAUSED
+        category:
+          type: string
+        components:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    TemplateListReply:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/TemplateSummary"
+    PhoneNumberSummary:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          type: string
+        display_phone_number:
+          type: string
+        verified_name:
+          type: string
+        quality_rating:
+          type: string
+    PhoneNumberListReply:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PhoneNumberSummary"
+    MetaErrorReply:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - message
+            - type
+            - code
+          properties:
+            message:
+              type: string
+            type:
+              type: string
+            code:
+              type: integer
+            error_data:
+              type: object
+              properties:
+                messaging_product:
+                  $ref: "#/components/schemas/MessagingProduct"
+                details:
+                  type: string
+    WebhookStatusItem:
+      type: object
+      required:
+        - id
+        - status
+        - timestamp
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - accepted
+            - sent
+            - delivered
+            - read
+            - failed
+        timestamp:
+          oneOf:
+            - type: string
+            - type: integer
+        recipient_id:
+          type: string
+        biz_opaque_callback_data:
+          type: string
+        pricing:
+          type: object
+          properties:
+            billable:
+              type: boolean
+            pricing_model:
+              type: string
+            category:
+              type: string
+            type:
+              type: string
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/MessageErrorItem"
+    WebhookIncomingMedia:
+      type: object
+      properties:
+        id:
+          type: string
+        mime_type:
+          type: string
+        sha256:
+          type: string
+        caption:
+          type: string
+        filename:
+          type: string
+    WebhookIncomingMessage:
+      type: object
+      required:
+        - id
+        - from
+        - timestamp
+        - type
+      properties:
+        id:
+          type: string
+        from:
+          type: string
+        timestamp:
+          oneOf:
+            - type: string
+            - type: integer
+        type:
+          type: string
+          enum:
+            - text
+            - image
+            - video
+            - audio
+            - document
+            - sticker
+            - button
+            - interactive
+            - location
+            - reaction
+        context:
+          type: object
+          properties:
+            from:
+              type: string
+            id:
+              type: string
+        text:
+          type: object
+          properties:
+            body:
+              type: string
+        image:
+          $ref: "#/components/schemas/WebhookIncomingMedia"
+        video:
+          $ref: "#/components/schemas/WebhookIncomingMedia"
+        audio:
+          $ref: "#/components/schemas/WebhookIncomingMedia"
+        document:
+          $ref: "#/components/schemas/WebhookIncomingMedia"
+        sticker:
+          $ref: "#/components/schemas/WebhookIncomingMedia"
+        button:
+          type: object
+          properties:
+            payload:
+              type: string
+            text:
+              type: string
+        interactive:
+          type: object
+          properties:
+            type:
+              type: string
+              enum:
+                - button_reply
+                - list_reply
+            button_reply:
+              type: object
+              properties:
+                id:
+                  type: string
+                title:
+                  type: string
+            list_reply:
+              type: object
+              properties:
+                id:
+                  type: string
+                title:
+                  type: string
+                description:
+                  type: string
+        location:
+          type: object
+          properties:
+            latitude:
+              type: number
+            longitude:
+              type: number
+            name:
+              type: string
+            address:
+              type: string
+        reaction:
+          type: object
+          properties:
+            message_id:
+              type: string
+            emoji:
+              type: string
+    WebhookValue:
+      type: object
+      required:
+        - messaging_product
+        - metadata
+      properties:
+        messaging_product:
+          $ref: "#/components/schemas/MessagingProduct"
+        metadata:
+          type: object
+          required:
+            - phone_number_id
+          properties:
+            display_phone_number:
+              type: string
+            phone_number_id:
+              type: string
+        statuses:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookStatusItem"
+        contacts:
+          type: array
+          items:
+            type: object
+            properties:
+              wa_id:
+                type: string
+              profile:
+                type: object
+                properties:
+                  name:
+                    type: string
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookIncomingMessage"
+    WebhookPayload:
+      type: object
+      required:
+        - object
+        - entry
+      properties:
+        object:
+          type: string
+          enum:
+            - whatsapp_business_account
+        entry:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - changes
+            properties:
+              id:
+                type: string
+                description: WhatsApp Business Account ID (`wabaId`).
+              changes:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - field
+                    - value
+                  properties:
+                    field:
+                      type: string
+                      enum:
+                        - messages
+                    value:
+                      $ref: "#/components/schemas/WebhookValue"

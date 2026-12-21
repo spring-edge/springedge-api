@@ -1,0 +1,31 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Collections are up to date with their generators
+        run: |
+          npm run build
+          git diff --exit-code -- postman/
+      - name: OpenAPI lint
+        run: npm run lint
+      - name: Run both collections against the mock SpringEdge API (nothing real is sent)
+        run: npm test

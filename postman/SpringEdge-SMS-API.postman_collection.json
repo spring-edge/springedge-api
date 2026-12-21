@@ -1,0 +1,1185 @@
+{
+  "info": {
+    "_postman_id": "08c4be53-b55e-586f-99b3-55e68af3846d",
+    "name": "SpringEdge SMS API",
+    "description": "Send transactional and promotional SMS in India through **SpringEdge** (web.springedge.com), check DLT senders and templates, and look up delivery reports.\n\n## Start\n1. Import this collection and the **SpringEdge** environment, then select the **SpringEdge** environment.\n2. Fill in **apiKey** (panel > API Keys), **sender** (an approved sender ID, e.g. `SEDEMO` on a demo/test account), **to** (an Indian mobile number like `919876543210`), and optionally **to2**, **message**, **unicodeMessage**, **callbackUrl**, **label**.\n3. Run **1. Check your setup** to verify your key, balance, sender IDs and templates. Then run **2. Send SMS** and **3. Delivery status**.\n\n## Rules\n- **Base URL:** `https://web.springedge.com/api`\n- **Method & body:** Every SpringEdge call is a form-encoded `POST` (`application/x-www-form-urlencoded`).\n- **Auth & format:** Send `apikey` (`{{apiKey}}` from your environment) and `format=json` in the POST body of every request (without `format=json`, the API replies in XML). Never put the key in a header or client-side app.\n- **Phone numbers:** Indian mobile numbers as `91XXXXXXXXXX`, comma-separated when sending to several numbers. Repeated number + message in one send is sent once.\n- **DLT compliance:** Your `message` must match an approved DLT template of `sender` word for word. Each `{#var#}` slot holds 1 to 30 characters with no line breaks.\n- **Unicode:** Add `unicode=1` whenever the text contains Hindi or other characters outside GSM 03.38. Max length is 2,800 chars (GSM) or 1,400 chars (Unicode).\n- **Promotional hours:** Promotional SMS are accepted only between 9 AM and 9 PM India time (IST).\n- **Rate limits:** 300 sends/min, 120 status/credit calls/min, and 60 headers+templates calls/min per key. Exceeding a limit returns HTTP `429` with a `Retry-After` header.\n- **Error format:** API errors usually return HTTP `200` with `{\"error\": \"...\"}`. Always inspect the JSON body for an `error` field.\n\n## Errors\n| Error text | Meaning | What to do |\n|---|---|---|\n| `Invalid API Key` | Key is missing, wrong or disabled | Check `apiKey` in your environment and in panel > API Keys |\n| `Invalid Credentials or Inactive Account` | Key is wrong/inactive, or balance is 0 on `status/credit` | Verify your key and add credits if your balance is zero |\n| `Invalid Input Data` | Required field missing, bad `format`, or Unicode text sent without `unicode=1` | Check all required fields and add `unicode=1` for non-GSM text |\n| `Invalid Sender ID` | Sender ID is not registered or not active on your account | Run **Sender IDs** and pick an approved `sender` |\n| `Invalid Template Match` | Text does not match an approved DLT template for `sender`, or a `{#var#}` is empty / over 30 chars | Run **Templates of a sender ID** and match the wording exactly |\n| `Invalid Mobile Numbers` | Number is not an Indian mobile number (`91` + 10 digits starting 6-9) | Format numbers as `91XXXXXXXXXX`, separated by commas |\n| `Insufficent Funds` / `Insufficient Funds` / `Insufficient Credits` | Not enough SMS credits for all parts and recipients | Recharge your SMS wallet in the SpringEdge panel |\n| `Promo Time Exceeded` | Promotional SMS sent outside 9 AM to 9 PM India time (may return HTTP 403 or 200) | Send promotional SMS only between 09:00 and 21:00 IST |\n| `Invalid Label` | `label` has spaces or characters outside `A-Z`, `a-z`, `0-9`, `_`, `-` | Use only letters, digits, underscores or hyphens (1 to 100 chars) |\n| `Invalid callback URL` | `callbackurl` is not a valid `http://` or `https://` URL | Provide a full `http://` or `https://` URL and include `label` |\n| `Invalid Message ID` | No message found for `messageid` | Pass an ID from `MessageIDs` returned by `web/send` |\n| `Invalid Group ID` | No batch found for `messagegid` | Pass the `groupID` returned by `web/send` |\n\n## Delivery statuses\n| Status | Meaning |\n|---|---|\n| `DELIVRD` | Delivered to the recipient's phone |\n| `AWAITED-DLR` | Accepted by SpringEdge; waiting for the carrier's delivery report |\n| `EXPIRED-DLR` | Carrier did not return a delivery report in time |\n| `UNDELIV` | Not delivered (for example, phone switched off or unreachable) |\n| `FAILED` | Delivery failed permanently |\n| `EXPIRED` | Message expired before the phone could receive it |\n| `REJECTD` | Rejected by the operator or DLT filter |\n| `DNDNUMB` | Blocked because the number is on Do Not Disturb (DND) |\n| `INVLD-NUM` | Invalid or inactive mobile number |\n\n## Delivery callbacks\nPass both `callbackurl` and `label` in `POST /web/send` to receive live delivery updates. SpringEdge sends an HTTP `GET` request to your `callbackurl` with query parameters `status`, `label`, `recipient`, and `messageid`. SpringEdge only calls back when `label` is provided, and your server must respond with HTTP `200`.\n\nMade from the SpringEdge SMS API documentation (December 2026).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "smsBaseUrl",
+      "value": "https://web.springedge.com/api"
+    },
+    {
+      "key": "messageId",
+      "value": ""
+    },
+    {
+      "key": "groupId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Check your setup (free, sends nothing)",
+      "id": "70d12f6a-8c72-5c3c-9b9d-4cde4c328431",
+      "description": "Run these first. They cost no credits and verify your API key, sender IDs and approved DLT templates.",
+      "item": [
+        {
+          "name": "Credit balance",
+          "id": "51b3ee1d-2c90-5447-8447-54bd98037597",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/status/credit",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "status",
+                "credit"
+              ]
+            },
+            "description": "Returns your remaining SMS credits. A zero balance returns 'Invalid Credentials or Inactive Account'."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"credits is a number\", function () {",
+                  "  pm.expect(j).to.be.an(\"object\");",
+                  "  pm.expect(j.credits).to.be.a(\"number\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Credits available",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"credits\": 101\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Bad key or zero balance",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid Credentials or Inactive Account\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Sender IDs",
+          "id": "a1f3c60d-0e20-5d85-9465-9a12f6f98e0e",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/web/get_headers",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "web",
+                "get_headers"
+              ]
+            },
+            "description": "Lists all sender IDs (headers) on your account with their route type (Transactional or Promotional) and template count."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"headers is an array\", function () {",
+                  "  pm.expect(j).to.be.an(\"object\");",
+                  "  pm.expect(j.headers).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Sender list",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"headers\": [\n    {\n      \"header_name\": \"SEDEMO\",\n      \"type\": \"Transactional\",\n      \"templates\": 5\n    },\n    {\n      \"header_name\": \"624262\",\n      \"type\": \"Promotional\",\n      \"templates\": 1\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Invalid key",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid API Key\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Templates of a sender ID",
+          "id": "377c0ac3-d33f-5197-b349-9c45a40bfc29",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                },
+                {
+                  "key": "sender",
+                  "value": "{{sender}}",
+                  "type": "text",
+                  "description": "Approved sender ID (header name)."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/web/get_templates",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "web",
+                "get_templates"
+              ]
+            },
+            "description": "Lists the approved DLT templates for {{sender}}. Use {#var#} placeholders (up to 30 characters each) when sending."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"templates is an array\", function () {",
+                  "  pm.expect(j).to.be.an(\"object\");",
+                  "  pm.expect(j.templates).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Templates for SEDEMO",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"header_name\": \"SEDEMO\",\n  \"templates\": [\n    {\n      \"template_text\": \"Your OTP is {#var#}. Do not share it.\"\n    },\n    {\n      \"template_text\": \"A note has just been added to your order No. {#var#} {#var#}\"\n    },\n    {\n      \"template_text\": \"{#var#}, आपका ऑर्डर {#var#} भेज दिया गया है - Spring Edge\"\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unknown sender ID",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid Sender ID\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Send SMS (costs credits)",
+      "id": "a67a5e4b-2d0c-5e70-b68b-f13ed1b5a945",
+      "description": "Each request sends SMS through POST /web/send and saves groupId and the first messageId in collection variables for Folder 3.\n\nThe text must match an approved DLT template of {{sender}} exactly. Promotional SMS only go out between 9 AM and 9 PM India time.",
+      "item": [
+        {
+          "name": "Send one SMS",
+          "id": "4a0299a1-ed37-55ea-baae-c7252fdce43e",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                },
+                {
+                  "key": "sender",
+                  "value": "{{sender}}",
+                  "type": "text",
+                  "description": "Approved sender ID (header name)."
+                },
+                {
+                  "key": "to",
+                  "value": "{{to}}",
+                  "type": "text",
+                  "description": "Recipient Indian mobile number (91XXXXXXXXXX)."
+                },
+                {
+                  "key": "message",
+                  "value": "{{message}}",
+                  "type": "text",
+                  "description": "Text matching an approved template of sender."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/web/send",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "web",
+                "send"
+              ]
+            },
+            "description": "Sends a single English/GSM SMS (up to 2,800 characters; 160 chars in 1 part, then 153 per part)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"Has groupID and MessageIDs\", function () {",
+                  "  pm.expect(j).to.be.an(\"object\");",
+                  "  pm.expect(j.groupID, \"groupID missing\").to.not.be.undefined;",
+                  "  pm.expect(j.MessageIDs, \"MessageIDs missing\").to.not.be.undefined;",
+                  "  const ids = Array.isArray(j.MessageIDs)",
+                  "    ? j.MessageIDs.map(function (x) { return String(x).trim(); }).filter(Boolean)",
+                  "    : String(j.MessageIDs).split(\",\").map(function (x) { return x.trim(); }).filter(Boolean);",
+                  "  pm.expect(ids.length, \"MessageIDs is empty\").to.be.above(0);",
+                  "  pm.collectionVariables.set(\"groupId\", String(j.groupID));",
+                  "  pm.collectionVariables.set(\"messageId\", ids[0]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Accepted",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"groupID\": 61,\n  \"MessageIDs\": \"61-1\",\n  \"status\": \"AWAITED-DLR\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Template mismatch",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid Template Match\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Low balance",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Insufficent Funds\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Send to several numbers",
+          "id": "6788544a-a7dc-596f-a6fc-2f0ef1ba431a",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                },
+                {
+                  "key": "sender",
+                  "value": "{{sender}}",
+                  "type": "text",
+                  "description": "Approved sender ID (header name)."
+                },
+                {
+                  "key": "to",
+                  "value": "{{to}},{{to2}}",
+                  "type": "text",
+                  "description": "Comma-separated Indian mobile numbers (91XXXXXXXXXX)."
+                },
+                {
+                  "key": "message",
+                  "value": "{{message}}",
+                  "type": "text",
+                  "description": "Text matching an approved template of sender."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/web/send",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "web",
+                "send"
+              ]
+            },
+            "description": "Sends the same message to multiple numbers separated by commas. Duplicate numbers in one request are sent once."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"Has groupID and MessageIDs\", function () {",
+                  "  pm.expect(j).to.be.an(\"object\");",
+                  "  pm.expect(j.groupID, \"groupID missing\").to.not.be.undefined;",
+                  "  pm.expect(j.MessageIDs, \"MessageIDs missing\").to.not.be.undefined;",
+                  "  const ids = Array.isArray(j.MessageIDs)",
+                  "    ? j.MessageIDs.map(function (x) { return String(x).trim(); }).filter(Boolean)",
+                  "    : String(j.MessageIDs).split(\",\").map(function (x) { return x.trim(); }).filter(Boolean);",
+                  "  pm.expect(ids.length, \"MessageIDs is empty\").to.be.above(0);",
+                  "  pm.collectionVariables.set(\"groupId\", String(j.groupID));",
+                  "  pm.collectionVariables.set(\"messageId\", ids[0]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Accepted (comma string)",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"groupID\": 62,\n  \"MessageIDs\": \"62-1,62-2\",\n  \"status\": \"AWAITED-DLR\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Accepted (array)",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"groupID\": 62,\n  \"MessageIDs\": [\n    \"62-1\",\n    \"62-2\"\n  ],\n  \"status\": \"AWAITED-DLR\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Bad number",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid Mobile Numbers\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Send in Hindi or another language",
+          "id": "745561c1-a27f-500d-a54d-2a4d6a2c03e4",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                },
+                {
+                  "key": "sender",
+                  "value": "{{sender}}",
+                  "type": "text",
+                  "description": "Approved sender ID (header name)."
+                },
+                {
+                  "key": "to",
+                  "value": "{{to}}",
+                  "type": "text",
+                  "description": "Recipient Indian mobile number (91XXXXXXXXXX)."
+                },
+                {
+                  "key": "message",
+                  "value": "{{unicodeMessage}}",
+                  "type": "text",
+                  "description": "Unicode text matching an approved template."
+                },
+                {
+                  "key": "unicode",
+                  "value": "1",
+                  "type": "text",
+                  "description": "Required for Hindi or any text outside GSM 03.38."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/web/send",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "web",
+                "send"
+              ]
+            },
+            "description": "Sends a Unicode SMS (up to 1,400 characters; 70 chars in 1 part, then 67 per part). Always include unicode=1 for non-GSM text."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"Has groupID and MessageIDs\", function () {",
+                  "  pm.expect(j).to.be.an(\"object\");",
+                  "  pm.expect(j.groupID, \"groupID missing\").to.not.be.undefined;",
+                  "  pm.expect(j.MessageIDs, \"MessageIDs missing\").to.not.be.undefined;",
+                  "  const ids = Array.isArray(j.MessageIDs)",
+                  "    ? j.MessageIDs.map(function (x) { return String(x).trim(); }).filter(Boolean)",
+                  "    : String(j.MessageIDs).split(\",\").map(function (x) { return x.trim(); }).filter(Boolean);",
+                  "  pm.expect(ids.length, \"MessageIDs is empty\").to.be.above(0);",
+                  "  pm.collectionVariables.set(\"groupId\", String(j.groupID));",
+                  "  pm.collectionVariables.set(\"messageId\", ids[0]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Accepted",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"groupID\": 63,\n  \"MessageIDs\": \"63-1\",\n  \"status\": \"AWAITED-DLR\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Missing unicode=1",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid Input Data\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Send with a delivery report",
+          "id": "6bdbd7bb-e4bf-554a-82a9-1151699d89bd",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                },
+                {
+                  "key": "sender",
+                  "value": "{{sender}}",
+                  "type": "text",
+                  "description": "Approved sender ID (header name)."
+                },
+                {
+                  "key": "to",
+                  "value": "{{to}}",
+                  "type": "text",
+                  "description": "Recipient Indian mobile number (91XXXXXXXXXX)."
+                },
+                {
+                  "key": "message",
+                  "value": "{{message}}",
+                  "type": "text",
+                  "description": "Text matching an approved template of sender."
+                },
+                {
+                  "key": "callbackurl",
+                  "value": "{{callbackUrl}}",
+                  "type": "text",
+                  "description": "Your http:// or https:// endpoint that receives GET delivery reports."
+                },
+                {
+                  "key": "label",
+                  "value": "{{label}}",
+                  "type": "text",
+                  "description": "Tag (A-Z, a-z, 0-9, _, -) echoed back in the delivery callback. Required with callbackurl."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/web/send",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "web",
+                "send"
+              ]
+            },
+            "description": "Asks SpringEdge to send an HTTP GET delivery report to {{callbackUrl}} with status, label, recipient and messageid. label is required whenever callbackurl is set."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"Has groupID and MessageIDs\", function () {",
+                  "  pm.expect(j).to.be.an(\"object\");",
+                  "  pm.expect(j.groupID, \"groupID missing\").to.not.be.undefined;",
+                  "  pm.expect(j.MessageIDs, \"MessageIDs missing\").to.not.be.undefined;",
+                  "  const ids = Array.isArray(j.MessageIDs)",
+                  "    ? j.MessageIDs.map(function (x) { return String(x).trim(); }).filter(Boolean)",
+                  "    : String(j.MessageIDs).split(\",\").map(function (x) { return x.trim(); }).filter(Boolean);",
+                  "  pm.expect(ids.length, \"MessageIDs is empty\").to.be.above(0);",
+                  "  pm.collectionVariables.set(\"groupId\", String(j.groupID));",
+                  "  pm.collectionVariables.set(\"messageId\", ids[0]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Accepted",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"groupID\": 64,\n  \"MessageIDs\": \"64-1\",\n  \"status\": \"AWAITED-DLR\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Invalid label",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid Label\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Invalid callback URL",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid callback URL\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Delivery status (free)",
+      "id": "260e8d1c-46c0-5fed-89d6-a2567bf8a65c",
+      "description": "Pull delivery status without waiting for a callback. Uses {{messageId}} and {{groupId}} saved automatically by Folder 2.",
+      "item": [
+        {
+          "name": "Status of one message",
+          "id": "87465a74-cddd-5690-a562-dde5853df67c",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                },
+                {
+                  "key": "messageid",
+                  "value": "{{messageId}}",
+                  "type": "text",
+                  "description": "Single message ID from MessageIDs (e.g. 61-1)."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/status/message",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "status",
+                "message"
+              ]
+            },
+            "description": "Returns the delivery status and last update time (IST) for one message ID."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"status field is present\", function () {",
+                  "  pm.expect(j).to.be.an(\"object\");",
+                  "  pm.expect(j.status).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Delivered",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"61-1\",\n  \"Recipient\": \"919876543210\",\n  \"status\": \"DELIVRD\",\n  \"UpdatedTime\": \"2026-12-17 22:24:37\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unknown message ID",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid Message ID\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Status of a whole send",
+          "id": "ba8d2880-27e4-5e83-9d70-682913d82384",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "apikey",
+                  "value": "{{apiKey}}",
+                  "type": "text",
+                  "description": "Your SpringEdge API key."
+                },
+                {
+                  "key": "format",
+                  "value": "json",
+                  "type": "text",
+                  "description": "Requests a JSON reply (default is XML)."
+                },
+                {
+                  "key": "messagegid",
+                  "value": "{{groupId}}",
+                  "type": "text",
+                  "description": "Group ID returned as groupID by web/send (e.g. 62)."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{smsBaseUrl}}/status/group",
+              "host": [
+                "{{smsBaseUrl}}"
+              ],
+              "path": [
+                "status",
+                "group"
+              ]
+            },
+            "description": "Returns an array with the delivery status of every recipient in a send batch."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "let j;",
+                  "pm.test(\"Reply is JSON\", function () {",
+                  "  j = pm.response.json();",
+                  "});",
+                  "pm.test(\"No error field\", function () {",
+                  "  pm.expect(j, \"Reply was not JSON\").to.not.be.undefined;",
+                  "  const err = typeof j === \"object\" && j !== null && !Array.isArray(j) ? j.error : (typeof j === \"string\" ? j : undefined);",
+                  "  pm.expect(err, err ? \"SpringEdge error: \" + err : \"Unexpected error\").to.be.undefined;",
+                  "});",
+                  "pm.test(\"Reply is an array of message statuses\", function () {",
+                  "  pm.expect(j).to.be.an(\"array\").and.not.empty;",
+                  "  j.forEach(function (row) {",
+                  "    pm.expect(row).to.be.an(\"object\");",
+                  "    pm.expect(row.status).to.be.a(\"string\").and.not.empty;",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Group statuses",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "[\n  {\n    \"id\": \"62-1\",\n    \"Recipient\": \"919876543210\",\n    \"status\": \"DELIVRD\",\n    \"UpdatedTime\": \"2026-12-17 22:24:37\"\n  },\n  {\n    \"id\": \"62-2\",\n    \"Recipient\": \"919876543211\",\n    \"status\": \"AWAITED-DLR\",\n    \"UpdatedTime\": \"2026-12-17 22:24:38\"\n  }\n]",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unknown group ID",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid Group ID\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Test your delivery-report URL (sends to YOUR server)",
+      "id": "5f1c643c-46be-553a-ad91-1d3272763e83",
+      "description": "Sends a sample delivery-report GET request directly to {{callbackUrl}} (your server), not to SpringEdge, so you can test your handler locally or in staging.",
+      "item": [
+        {
+          "name": "Delivery report callback",
+          "id": "711369ff-ebed-5786-8c5d-c7151c483817",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{callbackUrl}}?status=DELIVRD&label={{label}}&recipient={{to}}&messageid={{messageId}}",
+              "host": [
+                "{{callbackUrl}}"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "DELIVRD"
+                },
+                {
+                  "key": "label",
+                  "value": "{{label}}"
+                },
+                {
+                  "key": "recipient",
+                  "value": "{{to}}"
+                },
+                {
+                  "key": "messageid",
+                  "value": "{{messageId}}"
+                }
+              ]
+            },
+            "description": "This is what SpringEdge sends to your callbackurl when you pass callbackurl and label on POST /web/send.\n\nQuery parameters sent by SpringEdge:\n- status: Delivery code (DELIVRD, UNDELIV, FAILED, etc.)\n- label: Your label from web/send\n- recipient: Recipient number (91XXXXXXXXXX)\n- messageid: Message ID for that recipient\n\nYour server must respond with HTTP 200."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Your server answered 200\", function () {",
+                  "  pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Callback accepted",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "ok",
+              "_postman_previewlanguage": "text"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
